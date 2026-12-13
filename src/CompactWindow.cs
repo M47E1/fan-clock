@@ -3,7 +3,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -23,21 +22,16 @@ namespace FanClock
         private struct Bounds { internal int L, T, R, B; }
 
         private readonly Settings settings;
-        private readonly TextBlock[] rows = new TextBlock[3];
-        private readonly Run[] values = new Run[3];
+        private readonly TextBlock[,] cells = new TextBlock[3,3];
+        private readonly string[] last = new string[3];
+        private readonly Border fpsRow = new Border { BorderBrush = UiTheme.Paint("#1B2D30"),
+            BorderThickness = new Thickness(0,0,0,1), Visibility = Visibility.Collapsed };
         private Point? down;
         private bool game;
         private RectPx placed;
         internal bool Dragging { get; private set; }
         internal RectPx Box { get; private set; }
         internal event Action Moved, OpenMain;
-
-        internal static SolidColorBrush Paint(string hex)
-        {
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-            brush.Freeze();
-            return brush;
-        }
 
         internal CompactWindow(Settings preferences, bool smoke = false)
         {
@@ -53,23 +47,32 @@ namespace FanClock
             Left = Top = -10000;
             Width = CompactLayout.Width;
             Height = CompactLayout.Height(false);
-            UseLayoutRounding = true;
-            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            string[] labels = { "", "CPU", "GPU" };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 130 };
             for (int i = 0; i < 3; i++)
             {
-                var row = new TextBlock { FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
-                    FontSize = 13, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold,
-                    TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                row.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
-                if (i > 0) row.Inlines.Add(new Run(labels[i]) { Foreground = Paint(i == 1 ? "#9FE870" : "#7CD4FD") });
-                row.Inlines.Add(values[i] = new Run());
-                rows[i] = row;
-                stack.Children.Add(new Viewbox { Child = row, Width = 138, Height = 19, StretchDirection = StretchDirection.DownOnly });
+                var row = new Grid { Height = 19 };
+                for (int j = 0; j < (i == 0 ? 2 : 3); j++)
+                {
+                    var cell = new TextBlock { FontSize = i == 0 ? 12 : 13, Foreground = UiTheme.Ink, FontWeight = FontWeights.SemiBold };
+                    cells[i,j] = cell;
+                    if (j == 0 && i != 0)
+                    {
+                        cell.Text = i == 1 ? "CPU" : "GPU";
+                        cell.Foreground = i == 1 ? UiTheme.Green : UiTheme.Blue;
+                    }
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(i == 0 ? (j == 0 ? 55 : 75) : (j == 1 ? 50 : 40)) });
+                    var fit = new Viewbox { Child = cell, StretchDirection = StretchDirection.DownOnly,
+                        HorizontalAlignment = j == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right };
+                    Grid.SetColumn(fit,j);
+                    row.Children.Add(fit);
+                }
+                if (i == 0) { fpsRow.Child = row; stack.Children.Add(fpsRow); }
+                else stack.Children.Add(row);
             }
-            ((Viewbox)rows[0].Parent).Visibility = Visibility.Collapsed;
-            Content = new Border { Background = Paint("#0B1614"), BorderBrush = Paint("#1D3831"),
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Child = stack };
+            Content = new Border { Background = UiTheme.Well, BorderBrush = UiTheme.Paint("#243B3F"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = stack };
+            UiTheme.TypographyFor((Border)Content);
+            Resources.MergedDictionaries.Add(UiTheme.Skins);
             ToolTipService.SetShowDuration(this, 30000);
             MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 if (e.ClickCount == 2) { down = null; if (OpenMain != null) OpenMain(); }
@@ -105,12 +108,25 @@ namespace FanClock
         {
             if (game != (lines[0].Length > 0)) Box = RectPx.Empty;
             game = lines[0].Length > 0;
-            ((Viewbox)rows[0].Parent).Visibility = game ? Visibility.Visible : Visibility.Collapsed;
+            fpsRow.Visibility = game ? Visibility.Visible : Visibility.Collapsed;
             Height = CompactLayout.Height(game);
             for (int i = 0; i < 3; i++)
             {
-                string text = i == 0 ? lines[i] : lines[i].Substring(3);
-                if (values[i].Text != text) values[i].Text = text;
+                if (lines[i] == last[i]) continue;
+                last[i] = lines[i];
+                if (i == 0)
+                {
+                    if (!game) continue;
+                    int split = lines[i].IndexOf("  ",StringComparison.Ordinal);
+                    cells[i,0].Text = lines[i].Substring(0,split);
+                    cells[i,1].Text = lines[i].Substring(split+2);
+                }
+                else
+                {
+                    var fields = lines[i].Split(new[] { ' ' },StringSplitOptions.RemoveEmptyEntries);
+                    cells[i,1].Text = fields[1];
+                    cells[i,2].Text = fields.Length > 2 ? fields[2] : "";
+                }
             }
             if ((string)ToolTip != detail) ToolTip = detail;
         }
@@ -141,7 +157,7 @@ namespace FanClock
             var root = (FrameworkElement)Content;
             root.Measure(new Size(Width, Height));
             root.Arrange(new Rect(0, 0, Width, Height));
-            if (root.ActualWidth != Width || root.ActualHeight != Height || rows[1].ActualWidth <= 0)
+            if (root.ActualWidth != Width || root.ActualHeight != Height || cells[1,0].ActualWidth <= 0)
                 throw new InvalidOperationException("Compact layout failed");
         }
     }

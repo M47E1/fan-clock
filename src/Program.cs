@@ -11,10 +11,13 @@ using System.Threading;
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyM2")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyM3")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyReview")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyControl")]
 namespace FanClock
 {
     internal static class Program
     {
+        internal static bool ApplicationMode { get; private set; }
+
         internal static string LogUsers()
         {
             try
@@ -32,13 +35,15 @@ namespace FanClock
         [STAThread]
         private static int Main(string[] args)
         {
-            if (args.Length == 0)
+            bool startup = args.Length == 1 && args[0] == "--startup";
+            if (args.Length == 0 || startup)
             {
                 bool created;
                 using (var mutex = new Mutex(false, @"Local\FanClockSingleInstance", out created))
                 {
                     if (!created) return 0;
-                    return AppHost.Run();
+                    ApplicationMode = true;
+                    return AppHost.Run(startup);
                 }
             }
             // Never overwrite an inherited pipe/file handle by attaching to the parent console.
@@ -49,13 +54,14 @@ namespace FanClock
             {
                 if (args.Length == 1 && args[0] == "--probe") return Probe();
                 if (args.Length == 1 && args[0] == "--smoke-ui") return Smoke();
-                Console.WriteLine("FanClock M3 | Usage: FanClock.exe [--probe | --smoke-ui]");
+                if (args.Length == 2 && args[0] == "--render-previews") return Preview.Export(args[1]);
+                Console.WriteLine("FanClock v1.0 | Usage: FanClock.exe [--probe | --smoke-ui | --render-previews <dir>]");
                 return 2;
             }
             catch (Exception e) { Console.WriteLine(e); return 1; }
         }
 
-        private static int Smoke()
+        internal static int Smoke()
         {
             AppHost.ConfigureRendering();
             DateTime launched;
@@ -67,17 +73,16 @@ namespace FanClock
             using (var icon = TrayController.Badge(sample.TrayReadout(), 32))
                 if (icon.Width != 32) throw new InvalidOperationException("Tray rendering");
             Action idle = delegate { };
+            var profiles = Preview.MockProfiles(prefs);
             using (var tray = new TrayController(prefs, idle, idle, idle, idle, idle, true))
             {
+                tray.AddProfiles(profiles, delegate { throw new InvalidOperationException("smoke switch"); }, idle);
                 tray.Update(sample);
                 prefs.TrayMode = TrayMode.CpuTemp;
                 tray.Update(sample);
             }
-            var shell = new MainWindow(prefs, idle, idle, idle, delegate { }, idle, null, null) {
-                WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
-                Left = -10000, Top = -10000, ShowActivated = false, Topmost = false
-            };
-            try { shell.MeasureHidden(); Console.WriteLine("Dashboard: 3 pages | 4 chart tracks | wide + narrow (hidden)"); }
+            var shell = Preview.Hidden(prefs,profiles);
+            try { shell.MeasureHidden(null); Console.WriteLine("Dashboard: Monitor / Fans & Power / Settings | 4 tracks + 8-point curves | wide + narrow (hidden)"); }
             finally { shell.Close(); }
             var widget = new CompactWindow(prefs, true);
             try
@@ -104,12 +109,12 @@ namespace FanClock
                     throw new InvalidOperationException(fallback.LastError);
                 Console.WriteLine("Fallback: " + fallback.BackendName + " (hidden)");
             }
-            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "FanClock M3 x64 | smoke OK | cold-start: {0:F1} ms",
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "FanClock v1.0 x64 | smoke OK | cold-start: {0:F1} ms",
                 (DateTime.UtcNow - launched).TotalMilliseconds));
             return 0;
         }
 
-        private static int Probe()
+        internal static int Probe()
         {
             var timer = Stopwatch.StartNew();
             var sensors = new HardwareTelemetry();
@@ -120,9 +125,11 @@ namespace FanClock
             using (var self = Process.GetCurrentProcess()) launched = self.StartTime.ToUniversalTime();
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "FanClock M1 x64 | read-only | startup to sample: {0:F1} ms (sampling: {1:F1} ms)",
+                "FanClock v1.0 x64 | read-only | startup to sample: {0:F1} ms (sampling: {1:F1} ms)",
                 (ready - launched).TotalMilliseconds, timer.Elapsed.TotalMilliseconds));
             Console.WriteLine("ATKACPI: " + sensors.AsusStatus);
+            var caps = AsusControl.Probe();
+            Console.WriteLine("ASUS control (DSTS only): " + caps.Product + " | " + caps.Summary);
             Console.WriteLine("GPU: " + s.GpuState + " | NVML: " + sensors.NvmlStatus);
             Console.WriteLine("CPU: {0} C | {1} W | {2} RPM", s.CpuTempC, s.CpuPowerW, s.CpuFanRpm);
             Console.WriteLine("GPU: {0} C | {1} W | {2} RPM", s.GpuTempC, s.GpuPowerW, s.GpuFanRpm);

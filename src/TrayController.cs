@@ -46,6 +46,30 @@ namespace FanClock
             tray.Visible = !smoke;
         }
 
+        internal void AddProfiles(Profiles profiles, Action<int> apply, Action save)
+        {
+            var startup = new ToolStripMenuItem("设为启动默认");
+            for (int i = 0; i < 4; i++)
+            {
+                int index = i;
+                var active = new ToolStripMenuItem(Profiles.Names[i], null, delegate { apply(index); });
+                var choice = new ToolStripMenuItem(Profiles.Names[i], null, delegate {
+                    profiles.StartupDefaultIndex = index;
+                    save();
+                });
+                menu.Items.Insert(i, active);
+                startup.DropDownItems.Add(choice);
+                menu.Opening += delegate {
+                    active.Enabled = profiles.Enabled;
+                    active.Checked = profiles.RunningProfileIndex == index;
+                    choice.Checked = profiles.StartupDefaultIndex == index;
+                    active.Text = Profiles.Names[index] + (choice.Checked ? "   · 启动默认" : "");
+                };
+            }
+            menu.Items.Insert(4, startup);
+            menu.Items.Insert(5, new ToolStripSeparator());
+        }
+
         internal static Icon Badge(string text, int size)
         {
             using (var image = new Bitmap(size, size, PixelFormat.Format32bppPArgb))

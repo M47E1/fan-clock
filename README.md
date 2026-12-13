@@ -1,66 +1,58 @@
-# 风扇时钟 FanClock
+# 风扇时钟 FanClock v1.0
 
-**FanClock is a read-only Windows x64 monitor for fan speed, thermals, power and game frame pacing.** It runs from a single executable, stores history locally, and leaves all hardware control to G-Helper. Build with the .NET Framework compiler already on Windows; no SDK or NuGet restore.
+**FanClock is a small Windows x64 hardware and frame-time monitor with optional ASUS fan and power profiles.** Read-only by default. No bundled drivers, SDK, NuGet restore or automatic elevation. ASUS control uses the existing ATKACPI interface and requires explicit opt-in.
 
-风扇突然变吵时，看一眼托盘就知道最高转速；打开主窗，可以对照温度、功耗和帧率，回看卡顿前后发生了什么。首个验证机型是 ASUS ROG Flow Z13 GZ301ZE。其他设备能显示哪些传感器，取决于固件和已安装的驱动。
+风扇突然变吵时，看托盘就知道最高转速。打开主窗能把温度、转速、功耗和帧率放在同一条时间轴上，拖动选区回看卡顿。在支持的 ASUS 电脑上，还能切换四档、编辑双风扇曲线和功耗。
 
-**只读是硬边界。** FanClock 不写风扇曲线、EC、MSR、BIOS、电源计划或显卡功耗限制。要调曲线、切换四档或管理 CPU/GPU 功耗，请单独使用 [G-Helper](https://github.com/seerge/g-helper)。两者不需要互相启动。
+## 直接使用
 
-## 开始使用
+Windows 10/11 x64，需 .NET Framework 4.8 或兼容更新版。解压便携包后运行 `FanClock.exe`。不安装服务、不下载组件、不自行提权。普通启动只监测，不会套用档位。
 
-Windows 10/11 x64，需已安装 .NET Framework 4.8 或兼容更新版。解压便携包，运行 `FanClock.exe`。不需要管理员权限，不会安装服务、下载组件或添加开机启动项。程序便携，设置和历史保存在当前用户的本地目录。
+- **实时监测**：每 0.5 秒采样，查看 10 分钟至 24 小时的曲线。单击冻结光标，Esc 恢复；拖动框选、微调两端，查看有效前台时长、帧数、平均 FPS 和区间 1% Low。左侧卡片始终显示当前读数。
+- **风扇与功耗**：先检查设备能力和冲突提示，确认后自行打开“启用硬件控制”开关。顶部和托盘切换已保存的运行档；页面内选择的是编辑档。切换运行档不丢草稿。非运行档点“保存”只改设置，当前档点“应用到当前档”才写设备。
+- **设置**：覆盖位置、字号、托盘读数、关闭行为、开机默认档、登录自启、清除历史和硬件诊断。Ctrl+1/2/3 切页。v1.0 不再提供事件列表或 CSV 导出。
+- **小窗、托盘与覆盖**：双击小窗回主窗。托盘默认显示最高有效转速，`4.7` 表示 4,700 RPM，可切换 CPU 温度。覆盖默认关，DirectComposition 失败自动回退 UpdateLayeredWindow。反作弊、未签名、HDR 或独占全屏下不保证可见；不注入游戏。
 
-- **实时监测**：左侧卡片始终显示当前读数。右侧可查看 10 分钟、1 小时、6 小时或 24 小时曲线。CPU 绿实线，GPU 蓝虚线，按像素保留峰谷。单击冻结，Esc 返回实时；拖动框选，两端可调。曲线获得焦点后可用方向键移动、Shift + 方向键选区、Delete 清除选区。
-- **事件与导出**：筛选最近 24 小时的事件，单击或按 Enter 跳到图表。可分别导出硬件、帧与事件、选区汇总，或在监测页一次导出选区的四张 CSV。
-- **设置与诊断**：选择覆盖位置和字号、托盘读数、关闭行为、匿名偏好，检查传感器及可选组件。Ctrl + 1 / 2 / 3 切换三页。
-- **小窗与托盘**：小窗可拖动吸边，双击还原。托盘默认取最高有效风扇转速，`4.7` 表示 4,700 RPM。实测停转为 `0`，缺失、休眠或异常为 `—` 或状态提示。默认关闭主窗只进托盘，从托盘菜单退出。
-- **游戏覆盖**：默认关闭。锁定进程只对该次启动有效。DirectComposition 绘制三行文字，初始化或绘制失败时尝试 UpdateLayeredWindow。优先使用无边框窗口。未签名、反作弊、HDR 或独占全屏下不保证可见或颜色一致；不注入，不绕过限制。
+## ASUS 控制与四档
 
-## 数据从哪里来
+无需另装 FanClock 内核驱动，但必须已有可用的 ASUS ATKACPI 设备接口。探测通过 BIOS 厂商、型号和只读 DSTS 完成，不证明所有写入都能被固件接受。非 ASUS 或无模式能力时为只读监测；其他 ASUS 默认跟随原厂风扇和功耗。产品名含 GZ301 时载入以下项目预设：
 
-| 数据 | 来源与限制 |
-| --- | --- |
-| CPU 温度与两路转速 | ASUS ATKACPI 只读 DSTS 白名单。主板仍可能报告休眠独显一侧的风扇转速。 |
-| 独显温度与功耗 | 仅在确认唯一 NVIDIA 显示适配器为 PCI D0 时使用驱动自带的 NVML。D3 或状态不明时跳过。异常读数不画线、不填零。 |
-| CPU 功耗 | 可读取已运行的 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 发布的 CPU Package WMI 数据。相邻 DLL 只检查元数据；[PawnIO](https://pawnio.eu/) 只探测设备可读性。放入 DLL 或单独装驱动不等于有功耗数据。 |
-| 游戏帧 | 需要可访问的 [Intel PresentMon 服务和匹配的 API2](https://github.com/GameTechDev/PresentMon/releases)。检测到 NVIDIA 独显 D3 时暂停帧采集，即使游戏使用核显。无服务、授权或兼容 DLL 时，硬件监测仍可使用。 |
+| 档位 | 基础模式 | 风扇 | CPU PL1 / PL2 | GPU Boost |
+| --- | --- | --- | --- | --- |
+| ① 游戏 | Turbo | 原厂 | 60 / 75 W | +5 W |
+| ② 性能 | Turbo | 原厂 | 40 / 55 W | +5 W |
+| ③ 均衡（默认） | Balanced | 自定义 | 20 / 25 W | 跟随设备 |
+| ④ 超静音 | Silent | 自定义 | 8 / 16 W | 跟随设备 |
 
-WPF 使用软件渲染。自动识别会排除常见桌面应用，检查前台进程是否加载 3D 运行库。检查被拒绝时，只考虑覆盖整个显示器的无边框窗口。识别不准时请手动锁定。采集断开后，仅在目标仍处于前台时重试，切换交换链会分段。未收到新帧不等于 0 FPS。
+八点曲线支持拖动、数字输入、方向键微调、Ctrl 多选、Shift 连选、锁点和平滑。两点间线性插值，三点以上使用经过全部选中点的单调 PCHIP。擦除可恢复模板或改为首尾直线；Ctrl+Z 撤销。虚线是本地保存值，不是固件回读。
 
-实时 FPS 统计最近 1 秒，优先显示帧，提交帧回退标 `FPS*`。实时 1% Low 使用最近 10 秒的完整间隔。回放按会话与来源分别计算，选区为左闭右开，前台有效帧数除以有效秒数得到平均 FPS。1% Low 使用最慢的向上取整 1% 间隔的平均耗时换算，少于 100 个间隔显示 `—`。切出、休眠和断采不拼接，真实卡顿保留。帧率轨道按秒汇总，选区指标从逐帧记录重算。
+**不要同时用多个程序调节同一设备。** 检测到 GHelper、FanLink 或 ThrottleStop 时仅提示，不结束进程。应用时先切基础模式，再写启用的风扇和功耗设置。后续写入失败会中断并尝试回发基础模式。成功表示接口接受命令，不保证持续功耗、温度或风扇转速；关闭控制或退出不主动恢复旧设置。请按设备能力保守调整并观察温度。
 
-## 隐私
+**登录自启默认关。** 更改启动默认档本身不会调档。开启自启只管理当前用户 Startup 中的 `FanClock.lnk`。从快捷方式登录启动时隐藏至托盘，仅在控制也已启用且设备受支持时应用默认档。移动程序前请先关闭自启。
 
-`%LOCALAPPDATA%\FanClock\` 下的 `settings.json` 保存偏好，`history\` 保存 24 小时硬件与无身份事件、6 小时逐帧记录（含真实进程名、PID 和启动时间）。按 UTC 自然时间过期，启动和轮换时清理。界面使用本地时间，CSV 使用 UTC。不会上传历史。
+## 数据、依赖与隐私
 
-**默认导出保留真实名称。** 分享前请勾选“匿名导出”，用 `session_01` 等别名替换会话身份，不输出真实名称、PID 或启动时间。全部文件写完后才会生成正式导出目录。退出会取消未完成的导出，强制结束进程可能留下 `.partial` 临时目录。导出文件不自动过期。“清除历史数据”需确认，不会删除偏好和已经导出的文件。
+- ASUS DSTS 可提供 CPU 温度和双风扇转速。仅确认 NVIDIA PCI D0 时才调用驱动自带的 NVML，D3 跳过 NVML 并暂停帧采集。停转为 0，缺失、休眠和异常不以零补齐。
+- CPU 功耗可读取正在运行的 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 发布的 WMI 数据。PawnIO 和相邻 LHM DLL 仅探测，不自动加载驱动。
+- 帧采集需可访问的 [Intel PresentMon 服务及匹配 API2](https://github.com/GameTechDev/PresentMon/releases)。自动识别不准时可手动锁定进程。FPS 为最近 1 秒，优先显示帧，提交帧回退标 FPS*。实时 1% Low 用最近 10 秒的完整间隔；不足 100 个时显示 —。回放不跨切后台、休眠、断采、来源或交换链拼帧。
+- `%LOCALAPPDATA%\FanClock\` 保存设置和本地历史。硬件保留 24 小时，帧及真实游戏名、PID、启动时间保留 6 小时。启动和轮换时按 UTC 过期清理。不上传、不再写事件文件。
 
 ## 构建与验证
 
-从仓库根目录使用 Windows PowerShell：
+在仓库根目录使用 Windows PowerShell，直接调用系统自带的 .NET Framework 编译器：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify
 powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify -Package
 .\bin\FanClock.exe --probe | Out-String
 .\bin\FanClock.exe --smoke-ui | Out-String
+.\bin\FanClock.exe --render-previews bin\previews | Out-String
+git diff --check
 ```
 
-`bin\release\` 下生成 `FanClock-portable.zip` 和 `FanClock-source.zip`。管道方便 PowerShell 等待 GUI 程序退出并收集标准输出。烟测不显示正式窗口或托盘图标。
+输出为 `bin\FanClock.exe`、`bin\release\FanClock-portable.zip` 和 `FanClock-source.zip`。自动化只使用模拟写入端，实机探测只读，UI 烟测在屏幕外完成。均不修改自启。
 
-### 一次本机测量
+用 `--render-previews <目录>` 离屏生成三页主窗（960×640）及小窗（304×120）的 PNG。读数、档位、设备能力和组件状态均为演示数据，不连接硬件，不读取本机历史或保存设置。
 
-| 项目 | 结果 |
-| --- | ---: |
-| x64 EXE | 165,888 B |
-| 进程启动至首次硬件采样 | 93.1 ms |
-| 三页隐藏渲染、小窗、托盘与双覆盖路径烟测 | 486.7 ms |
-| 6 小时模拟 500 万帧，文件合计 | 20,033,090 B |
-| 采样到的托管堆增量（不是工作集） | 60,381,432 B |
-| 重开后全选读取并重算 1% Low | 54.804 ms |
+一次 GZ301ZE 开发机测量：EXE 209,920 B，首次采样 138.2 ms，三页隐藏烟测 1287.1 ms。模拟 6 小时 500 万帧：磁盘 20,033,072 B，托管堆增量 22,098,104 B，重开全选 100.573 ms。各项为开发中独立测量，不是性能承诺。真实调档与游戏兼容性需要另外验证。
 
-以上为开发机单次结果，不是性能保证。实测覆盖后端为 DirectComposition；探测时独显为 D3，未安装可用的 PresentMon 组件，不代表实机游戏兼容性认证。
-
-## 许可
-
-[MIT](LICENSE) · [第三方说明](THIRD-PARTY-NOTICES.md) · [参与贡献](CONTRIBUTING.md) · [产品规格](docs/PRD-FanClock.md)
+[MIT 许可](LICENSE) · [第三方说明](THIRD-PARTY-NOTICES.md) · [参与贡献](CONTRIBUTING.md) · [产品规格](docs/PRD-FanClock.md)

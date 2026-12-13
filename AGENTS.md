@@ -1,8 +1,8 @@
-# FanClock
+# FanClock v1.0
 
-- 以 `docs/PRD-FanClock.md` 为准。旧图、PDF 和归档不是开发要求。保留无关改动。
-- 永远只读。曲线、四档与 CPU/GPU 功耗控制交给外部 G-Helper；不碰 EC、MSR、BIOS、电源计划、启动项、FanLink 或 ThrottleStop。ATKACPI 限 GENERIC_READ + DSTS 白名单。
-- 仅确认 NVIDIA 处于 D0 后才可触及 NVML。缺失、休眠、异常都不是 0。不得注入、提权或安装驱动。
-- 帧事件与真实进程名仅本地保留 6h，硬件 24h；导出须显式选择是否匿名。跨段不拼帧。
-- Windows x64 / .NET Framework 4.8 / 系统 csc，零 NuGet。禁止提交二进制、采集数据或未经要求的 commit/push。
-- 修改后验证：`powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify`；实机只读检查：`.\bin\FanClock.exe --probe`。
+- 当前规格见 `docs/PRD-FanClock.md`；旧图、PDF 和归档只作历史参考。保留无关改动。未经明确要求不 commit / push。
+- 硬件控制默认关。仅 ASUS + DSTS 能力确认 + 用户开启控制后，允许显式切档、应用当前档，或已启用自启时登录应用默认档。普通启动、探测、编辑、非运行档保存、设置默认档一律不写硬件。
+- DEVS 仅限 AsusControl 白名单，校验、串行、失败回退。禁止 EC、MSR、电源计划、提权、注入、下载驱动、终止其他控制器。仅用户点击自启选项时管理自己的 Startup 快捷方式。
+- 确认 NVIDIA D0 才可调用 NVML；D3 暂停 PresentMon。异常、缺失、休眠不补零。硬件 24h、含进程身份的帧 6h，跨段不拼帧。无事件文件或 CSV。
+- Windows x64 / .NET Framework 4.8 / 系统 csc，零 NuGet。测试只能使用模拟写入端，严禁真实 DEVS、修改自启或显示前台窗口。
+- 验证：`powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify -Package`，`.\bin\FanClock.exe --probe | Out-String`，`.\bin\FanClock.exe --smoke-ui | Out-String`，`git diff --check`。

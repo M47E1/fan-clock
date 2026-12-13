@@ -28,7 +28,6 @@ namespace FanClock
         private long anchor, latest, confirmed, retryAt, nextFrame = -1, nextSensor = -1;
         private FpsSource? source;
         private ulong? chain;
-        private Reading[] previous;
         public event Action<HardwareSnapshot> HardwareUpdated;
         public event Action<FrameReadout> FramesUpdated;
         public bool Tracking { get; private set; }
@@ -112,8 +111,8 @@ namespace FanClock
                 if (source.HasValue && nextChain != chain)
                 {
                     history.EndSegment(Project(Math.Min(confirmed, ticks)));
-                    if (source == mode) history.Log(Project(ticks), EventKind.SourceChange);
                 }
+                if (source.HasValue) history.Log(Project(ticks), EventKind.SourceChange);
                 history.BeginSegment(desired, mode, Project(start));
                 metrics.Begin(start, mode);
                 source = mode;
@@ -190,11 +189,6 @@ namespace FanClock
             if (Due(ref nextSensor, monoTicks, SensorPeriod, Second / 20))
             {
                 var s = sensors.Read(utc, monoTicks / TimeSpan.TicksPerMillisecond);
-                var readings = s.Metrics();
-                if (previous != null)
-                    for (int i = 0; i < readings.Length; i++)
-                        if (readings[i].Source != previous[i].Source) { history.Log(utc, EventKind.SourceChange); break; }
-                previous = readings;
                 history.Append(s);
                 if (HardwareUpdated != null) HardwareUpdated(s);
             }

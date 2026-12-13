@@ -16,7 +16,6 @@ internal static class VerifyM1
     private static HistoryStore Open(string name) { return new HistoryStore(Dir(name), () => now); }
     private static void Check(bool passed, string label) { if (!passed) throw new Exception(label); }
     private static GameSession Game() { return new GameSession("RealGame.exe", 1234, Epoch); }
-    private static string[] Csv(string folder, string name) { return File.ReadAllLines(Path.Combine(Dir(folder), name + ".csv")); }
     private static HardwareSnapshot Sample(int index)
     {
         return new HardwareSnapshot { TimestampUtc = Epoch.AddMilliseconds(500 * index), MonoMs = 500 * index,
@@ -35,18 +34,12 @@ internal static class VerifyM1
             {
                 now = Epoch.AddMilliseconds(500 * i);
                 store.Append(Sample(i));
-                if (i == 610) store.Log(now, EventKind.SessionSwitch);
             }
             now = end;
             var series = store.Hardware(Epoch, end).ToArray();
             Check(series.Length == 1200 && series.Count(s => s.CpuTempC.Value == 99) == 2, "1 s spike");
             Check(series.Select((s, i) => s.MonoMs == 500 * i && s.TimestampUtc == Epoch.AddMilliseconds(500 * i) &&
                 s.Metrics().All(r => r.Quality == SampleQuality.Valid)).All(x => x), "snapshot round trip");
-            Check(store.Events(Epoch, end).Single().TimestampUtc == series[610].TimestampUtc, "event time");
-            CsvExporter.Export(store, Dir("export"), Epoch, end, false);
-            var csv = Csv("export", "hardware");
-            Check(csv.Length == 1201 && csv[611].Contains(",99,AsusDsts,Valid") &&
-                Csv("export", "events")[1].EndsWith(",SessionSwitch"), "hardware CSV");
         }
         now = Epoch.AddHours(25);
         using (var store = Open("hardware")) Check(!store.Hardware(Epoch, end).Any() &&
@@ -170,8 +163,6 @@ internal static class VerifyM1
             Check(!store.Select(Epoch.AddSeconds(60), Epoch.AddSeconds(80)).Any(), "all background");
             var clipped = store.Select(Epoch.AddSeconds(59), Epoch.AddSeconds(81)).Single();
             Check(clipped.ValidSeconds == 2 && clipped.IntervalCount == clipped.FrameCount - 2, "partial segments");
-            CsvExporter.Export(store, Dir("export"), Epoch, now, false);
-            Check(Csv("export", "summary")[1].EndsWith(",100,11800,11798,118,84") && Csv("export", "frames").Length == 11801, "selection CSV");
             var other = new GameSession("OtherGame.exe", game.Pid, now);
             store.BeginSegment(other, FpsSource.Displayed, now);
             for (int i = 0; i <= 100; i++) store.AddFrame(now.AddMilliseconds(i * 5 + (i == 100 ? 500 : 0)));
@@ -186,6 +177,25 @@ internal static class VerifyM1
             store.EndSegment(now);
             var zero = store.Select(frozen, now).Single();
             Check(zero.ValidSeconds == 1 && zero.AverageFps == 0 && !zero.Low1Pct.HasValue, "valid zero vs no data");
+        }
+        // Compare batched selection with a full-sort oracle on non-uniform gaps.
+        now = Epoch.AddHours(1);
+        using (var store = Open("bulk"))
+        {
+            var rng = new Random(17);
+            var gaps = new long[120001];
+            var t = Epoch;
+            store.BeginSegment(game, FpsSource.Displayed, t);
+            store.AddFrame(t);
+            for (int i = 0; i < gaps.Length; i++)
+            {
+                gaps[i] = rng.Next(1, 150000);
+                t = t.AddTicks(gaps[i]);
+                store.AddFrame(t);
+            }
+            store.EndSegment(t.AddTicks(1));
+            double expected = gaps.OrderByDescending(x => x).Take(1201).Average() / Ms;
+            Check(store.Select(Epoch, now).Single().SlowMeanMs == expected, "exact batched tail selection");
         }
     }
 
@@ -240,15 +250,6 @@ internal static class VerifyM1
         using (var store = Open("retention"))
         {
             Check(store.Hardware(Epoch, now).Count() == 2 && store.Select(Epoch, now)[0].Session.Equals(game), "5h local identity");
-            CsvExporter.Export(store, Dir("named"), Epoch, now, false);
-            CsvExporter.Export(store, Dir("anon"), Epoch, now, true);
-            foreach (string file in new[] { "frames", "summary" })
-            {
-                Check(Csv("named", file)[1].Contains("RealGame.exe"), "named " + file);
-                var data = string.Join("\n", Csv("anon", file));
-                Check(data.Contains("session_01") && data.Contains("session_02") && !data.Contains(".exe") &&
-                    !data.Contains(game.SessionId.ToString()) && !data.Contains(",1234,"), "anonymous " + file);
-            }
         }
         now = Epoch.AddHours(6).AddSeconds(60);
         using (var store = Open("retention"))
@@ -264,14 +265,11 @@ internal static class VerifyM1
         {
             Check(store.Hardware(Epoch, now).Count() == 2 && store.Select(Epoch, now).Count == 0 &&
                 Directory.GetFiles(Dir("retention"), "fc1-f-*.bin").Length == 0, "7h retention");
-            CsvExporter.Export(store, Dir("named"), Epoch, now, false);
-            Check(Csv("named", "frames").Length == 1 && Csv("named", "summary").Length == 1 &&
-                !File.ReadAllText(Path.Combine(Dir("named"), "events.csv")).Contains(".exe"), "no leaked names");
         }
         now = Epoch.AddHours(24).AddSeconds(30);
         using (var store = Open("retention"))
         {
-            Check(store.Hardware(Epoch, now).Single().MonoMs == 120000 && store.Events(Epoch, now).Count() == 2, "24h partial");
+            Check(store.Hardware(Epoch, now).Single().MonoMs == 120000, "24h partial");
             now = Epoch.AddHours(25);
             store.Rotate();
             Check(!Directory.GetFiles(Dir("retention")).Any(), "25h on rotation");
@@ -295,11 +293,8 @@ internal static class VerifyM1
         {
             store.Append(s);
             now = now.AddSeconds(1);
-            Check(store.Events(Epoch, now).Single().Kind == EventKind.Anomaly &&
+            Check(store.Hardware(Epoch, now).Single().GpuPowerW.Quality == SampleQuality.Anomaly &&
                 !store.Hardware(Epoch, now).Single().GpuPowerW.Value.HasValue, "anomaly not plotted");
-            CsvExporter.Export(store, Dir("export"), Epoch, now, true);
-            string line = Csv("export", "hardware")[1];
-            Check(line.Contains(",,Nvml,Anomaly") && !line.Contains("749.67"), "no bad watts in CSV");
         }
     }
 

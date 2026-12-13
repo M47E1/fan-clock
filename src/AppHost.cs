@@ -46,7 +46,7 @@ namespace FanClock
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         }
 
-        internal static int Run()
+        internal static int Run(bool startup)
         {
             ConfigureRendering();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -54,8 +54,10 @@ namespace FanClock
             {
                 app.MainWindow = host.main;
                 app.SessionEnding += (sender, e) => { if (!host.PrepareExit()) e.Cancel = true; };
-                host.Switch(DesktopMode.Main);
+                host.Switch(startup ? DesktopMode.Tray : DesktopMode.Main);
                 host.worker.Start();
+                if (startup && host.settings.StartupEnabled && host.main.ProfilesEnabled)
+                    app.Dispatcher.BeginInvoke(new Action(() => host.main.SwitchProfile(host.settings.StartupDefaultIndex)));
                 return app.Run();
             }
         }
@@ -63,9 +65,10 @@ namespace FanClock
         private AppHost()
         {
             settings = store.Load();
+            var profiles = new Profiles(settings, new AsusControl());
             tracker = new ForegroundTracker();
-            main = new MainWindow(settings, Toggle, Save, () => Switch(DesktopMode.Compact), ShowTargets,
-                () => Switch(DesktopMode.Tray), worker, overlay);
+            main = new MainWindow(settings, Toggle, TrySave, () => Switch(DesktopMode.Compact), ShowTargets,
+                () => Switch(DesktopMode.Tray), worker, overlay, profiles);
             compact = new CompactWindow(settings);
             compact.Moved += delegate { compact.Locate(true); Save(); };
             compact.OpenMain += Main;
@@ -83,6 +86,8 @@ namespace FanClock
                 if (main.WindowState == WindowState.Minimized && !quitting) Switch(DesktopMode.Tray);
             };
             tray = new TrayController(settings, Main, () => Switch(DesktopMode.Compact), Toggle, Save, Exit);
+            tray.AddProfiles(profiles, main.SwitchProfile, Save);
+            main.ApplyWarning += tray.Warn;
             worker.Sample += s => {
                 if (quitting || live.Error != null) return;
                 live.Sample = s;
@@ -153,14 +158,17 @@ namespace FanClock
             if (!settings.OverlayEnabled) overlay.Dispose();
             Save();
         }
-        private void Save()
+        private void Save() { TrySave(); }
+        private bool TrySave()
         {
+            bool saved = true;
             try { store.Save(settings); }
-            catch (IOException e) { tray.Warn(e.Message); }
-            catch (UnauthorizedAccessException e) { tray.Warn(e.Message); }
+            catch (IOException e) { saved = false; tray.Warn(e.Message); }
+            catch (UnauthorizedAccessException e) { saved = false; tray.Warn(e.Message); }
             main.SyncSettings();
             tray.Update(live.Sample);
             Update();
+            return saved;
         }
 
         private void Update()
@@ -238,9 +246,9 @@ namespace FanClock
         private bool PrepareExit()
         {
             if (quitting) return true;
-            if (!main.StopExport())
+            if (main.Applying)
             {
-                tray.Warn("导出临时文件仍被占用，已取消退出。请稍后重试。");
+                tray.Warn("正在应用档位，请稍后退出。");
                 return false;
             }
             quitting = true;
@@ -254,7 +262,6 @@ namespace FanClock
 
         public void Dispose()
         {
-            if (!quitting) main.StopExport();
             quitting = true;
             SystemEvents.DisplaySettingsChanged -= Display;
             tracker.Dispose();

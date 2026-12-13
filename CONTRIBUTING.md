@@ -1,26 +1,25 @@
-# 参与 FanClock
+# 参与 FanClock v1.0
 
-在 Windows 10/11 x64 和已安装的 .NET Framework 4.8 或兼容更新版上工作。构建脚本调用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`，不需要 Visual Studio、SDK、NuGet 或驱动。使用该编译器支持的 C# 语法和系统程序集。
+使用 Windows 10/11 x64、.NET Framework 4.8 和系统自带的 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`。无需 SDK、NuGet 或额外驱动。源文件用 UTF-8，保持系统编译器可用的 C# 语法，优先采用小模块和系统程序集。
 
-## 本地检查
+## 本地验证
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify
+powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify -Package
 .\bin\FanClock.exe --probe | Out-String
 .\bin\FanClock.exe --smoke-ui | Out-String
-powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify -Package
 git diff --check
 ```
 
-- `VerifyM1`：快照、D3 保护、异常值、统计、轮换、导出和 500 万帧压力测试。
-- `VerifyM2`：并发、休眠恢复、小窗布局、设置、手动锁定和覆盖可见性。
-- `VerifyM3`：峰谷、断线、选区、事件定位、过期、清除与匿名导出。加 `-Package` 时还会校验两个归档及其中的 EXE。
-- `VerifyReview`：R01–R15，含隐藏覆盖窗口样式与命中测试、模拟断流和休眠、阻塞退出、原子导出、计时抖动及残块恢复。无需安装 PresentMon。
-- `--probe` 在当前机器只读采一次；`--smoke-ui` 使用模拟数据在隐藏状态绘制，不替代真实游戏、混合 DPI 或多屏交互测试。报告时注明哪些是模拟、哪些是实机结果。
+- VerifyM1：采样、异常值、D3、回放、过期、500 万帧压力与精确统计。
+- VerifyM2：并发、睡眠、手动锁定、小窗、托盘设置与覆盖避让。
+- VerifyM3：图表、选区、清理与发布归档（需 -Package）。
+- VerifyControl：C01–C06，四档、曲线数学、撤销、模拟 ACPI 事务、只读探测与隐藏渲染。
+- VerifyReview：R01–R21。R12 现检查无事件文件，原导出任务及 R22 随功能退役。
 
 ## 合并前检查
 
-1. 永远不写风扇、EC、MSR、BIOS、电源计划、GPU 功耗或启动项。ATKACPI 只用只读句柄和 DSTS 白名单。确认唯一 NVIDIA 显示适配器为 D0 后才能调用 NVML。不要提权、注入、启动第三方服务、自动下载或安装驱动。
-2. 不用零或上次读数补缺。硬件和事件只保留 24 小时，含进程身份的帧数据只保留 6 小时。跨段不拼接。保留用户明确选择匿名导出的能力。
-3. 小改动配确定性测试。不要引入第三方二进制、常驻重型轮询或 UI 线程上的历史扫描。释放图形资源和钩子。保持 `/warnaserror+`、EXE 小于 250,000 B、便携包小于 150,000 B。
-4. 不提交构建产物、采集记录、配置、含个人进程名的截图或 CSV。提交通知中说明行为变化、复现步骤、验证命令和未测场景。
+1. `--probe`、`--smoke-ui`、构建与所有自动测试严禁发送真实 DEVS 或访问启动目录。使用注入的模拟接口验证顺序、延时、出错停止和回退。实机调档只能由用户单独明确操作。
+2. 所有写入只经 AsusControl。保留显式启用、厂商与端点校验、型号功耗上限、命名互斥、失败反馈。禁止提权、安装服务、直写 EC / MSR、电源计划或结束其他控制程序。
+3. 保护显卡 D3，缺失不补零，跨前台段、来源和交换链不拼帧。硬件 24 小时，帧与真实进程名 6 小时。不要提交采集数据、个人设置、二进制或带真实进程名的截图。
+4. 不在 UI 线程执行 ACPI 等待或大规模历史扫描。释放设备、原生图形资源及钩子。保持 /warnaserror+、EXE < 250,000 B、便携 ZIP < 130,000 B。说明实机与模拟测试边界，不以模拟结果代替机型验证。

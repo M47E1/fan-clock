@@ -356,35 +356,17 @@ internal static class VerifyReview
         store.EndSegment(t.AddMilliseconds(20));
     }
 
-    private static void AtomicCsv()
+    private static void NoEventFiles()
     {
-        int reads = -1;
-        string target = Dir("result");
-        using (var cancel = new CancellationTokenSource())
-        using (var store = new HistoryStore(Dir("csv"), () => {
-            if (reads > 0 && --reads == 0)
-            {
-                Check(!Directory.Exists(target) && Directory.GetDirectories(root, ".FanClock-*.partial").Length == 1,
-                    "only staging is visible mid-export");
-                cancel.Cancel();
-            }
-            return End;
-        }))
+        using (var r = new Rig("no-events"))
         {
-            Block(store, 1);
-            reads = 3; // hardware, events, then the frame snapshot
-            try { CsvExporter.Publish(store, target, Epoch, End, true, CsvSeries.All, cancel.Token); }
-            catch (OperationCanceledException) { }
-            Check(cancel.IsCancellationRequested && !Directory.Exists(target) &&
-                !Directory.GetDirectories(root, ".FanClock-*.partial").Any(), "cancel leaves no published set");
-            CsvExporter.Publish(store, target, Epoch, End, true, CsvSeries.All, CancellationToken.None);
-            Check(Directory.GetFiles(target).Length == 4 && File.ReadAllLines(Path.Combine(target, "frames.csv")).Length == 3 &&
-                File.ReadAllText(Path.Combine(target, "summary.csv")).Contains("session_01"), "complete set");
-            bool collision = false;
-            try { CsvExporter.Publish(store, target, Epoch, End, false, CsvSeries.All, CancellationToken.None); }
-            catch (IOException) { collision = true; }
-            Check(collision && !File.ReadAllText(Path.Combine(target, "frames.csv")).Contains(Game.ProcessName) &&
-                !Directory.GetDirectories(root, ".FanClock-*.partial").Any(), "never replace existing output");
+            r.Attach();
+            r.Batch(0, 500);
+            r.Tick(500);
+            r.Engine.Pause(Epoch.AddSeconds(1), 1000 * Ms, EventKind.Sleep);
+            r.Store.Append(new HardwareSnapshot { TimestampUtc = Epoch, GpuPowerW = Reading.GpuPower(749.67,40) });
+            Check(!Directory.GetFiles(Dir("no-events"), "fc1-e-*").Any() && r.Row.FrameCount == 50,
+                "no event files, frame data preserved");
         }
     }
 
@@ -652,61 +634,6 @@ internal static class VerifyReview
             CompactLayout.Lines(live.Sample, live.Fps, true).All(line => line.Contains("—")), "clear before repaint");
     }
 
-    private static void ExportCancelCleanup()
-    {
-        foreach (string scenario in new[] { "cancel", "timeout", "locked" })
-        using (var entered = new ManualResetEventSlim())
-        using (var release = new ManualResetEventSlim())
-        {
-            bool stall = scenario != "cancel";
-            string target = Dir("output-" + scenario);
-            var job = new CsvExporter.Job(target);
-            int reads = -1;
-            using (var store = new HistoryStore(Dir("slow-" + scenario), () => {
-                if (reads > 0 && --reads == 0)
-                {
-                    entered.Set();
-                    if (stall) release.Wait(6000);
-                    else SpinWait.SpinUntil(() => job.Token.IsCancellationRequested, 6000);
-                }
-                return End;
-            }))
-            {
-                Block(store, 0);
-                Block(store, 301);
-                // Stall in the history read between batches, after output has begun.
-                reads = stall ? 3 : 2;
-                Task task = job.Start(store, Epoch, End, false, CsvSeries.All);
-                try
-                {
-                    Check(entered.Wait(3000) && Directory.GetDirectories(root, ".FanClock-*.partial").Length == 1,
-                        "staging in progress");
-                    if (scenario == "locked")
-                    {
-                        string stage = Directory.GetDirectories(root, ".FanClock-*.partial").Single();
-                        using (File.OpenRead(Path.Combine(stage, "events.csv")))
-                        {
-                            Check(!job.Stop(10), "locked output must block normal exit");
-                            release.Set();
-                            Check(SpinWait.SpinUntil(() => task.IsCompleted, 3000) && task.IsFaulted &&
-                                job.CleanupPending, "retain failed cleanup for retry");
-                        }
-                        Check(job.Stop() && !job.CleanupPending && !Directory.Exists(stage) &&
-                            !Directory.Exists(target), "retry cleanup after unlock");
-                        continue;
-                    }
-                    var timer = Stopwatch.StartNew();
-                    Check(job.Stop(stall ? 10 : 3000) && timer.ElapsedMilliseconds < 2000, "bounded export stop");
-                    Check(task.IsCompleted != stall && !Directory.Exists(target) &&
-                        !Directory.GetDirectories(root, ".FanClock-*.partial").Any(), "cleanup before exit including timeout");
-                }
-                finally { release.Set(); }
-                Check(SpinWait.SpinUntil(() => task.IsCompleted, 3000) && task.IsCanceled &&
-                    !Directory.GetDirectories(root, ".FanClock-*.partial").Any(), "late worker cannot republish");
-            }
-        }
-    }
-
     [STAThread]
     private static int Main()
     {
@@ -718,9 +645,9 @@ internal static class VerifyReview
         {
             int i = 0;
             foreach (Action test in new Action[] { SoftwareOnly, D3Gate, OverlayInput, PositiveGame, SwapChain,
-                ShortBatch, Watermark, Monotonic, Reconnect, BoundedWorker, ClearFailure, AtomicCsv, TimerJitter,
+                ShortBatch, Watermark, Monotonic, Reconnect, BoundedWorker, ClearFailure, NoEventFiles, TimerJitter,
                 TornTail, LoaderAndTip, StickyPrimary, FirstConsumeAnchor, FocusTimestamp, PauseBeforeSegment,
-                SilentServiceCrash, ErrorClearsStale, ExportCancelCleanup })
+                SilentServiceCrash, ErrorClearsStale })
             {
                 test();
                 Console.WriteLine("PASS R{0:D2} {1}", ++i, test.Method.Name);

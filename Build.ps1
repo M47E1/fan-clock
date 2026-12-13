@@ -17,7 +17,7 @@ function Write-Archive([string]$name, [string[]]$files) {
     } finally { $stream.Dispose() }
     $bytes = (Get-Item -LiteralPath $path).Length
     "FanClock-$name.zip: $bytes bytes"
-    if ($name -eq 'portable' -and $bytes -ge 150000) { throw 'Portable size budget exceeded' }
+    if ($name -eq 'portable' -and $bytes -ge 130000) { throw 'Portable size budget exceeded' }
 }
 Push-Location $PSScriptRoot
 try {
@@ -40,14 +40,14 @@ try {
         $source = $docs + @('CONTRIBUTING.md','Build.ps1','AGENTS.md','.gitignore','src\app.manifest')
         $source += Get-ChildItem src,tests,docs -File -Recurse | ForEach-Object {
             $relative = $_.FullName.Substring($PSScriptRoot.Length + 1)
-            if ($relative -match '^src\\[\w]+\.cs$|^tests\\Verify(M\d+|Review)\.cs$|^docs\\(archive\\v[\d.]+\\)?(PRD-FanClock\.md|FanClock\.pdf|figures\\[\w-]+\.png)$') {
+            if ($relative -match '^src\\[\w]+\.cs$|^tests\\Verify(M\d+|Review|Control)\.cs$|^docs\\(archive\\v[\d.]+\\)?(PRD-FanClock\.md|FanClock\.pdf|figures\\[\w-]+\.png)$') {
                 $relative
             }
         }
         Write-Archive source $source
     }
     if ($Verify) {
-        foreach ($test in 'VerifyM1','VerifyM2','VerifyM3','VerifyReview') {
+        foreach ($test in 'VerifyM1','VerifyM2','VerifyM3','VerifyControl','VerifyReview') {
             & $csc @flags /target:exe "/out:bin\$test.exe" /r:bin\FanClock.exe /r:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll "tests\$test.cs"
             if ($LASTEXITCODE) { throw "$test compilation failed" }
             if ($Package -and $test -eq 'VerifyM3') { & ".\bin\$test.exe" --packages }

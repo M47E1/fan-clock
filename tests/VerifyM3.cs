@@ -109,7 +109,7 @@ internal static class VerifyM3
         }
     }
 
-    private static void CsvAndClear()
+    private static void ClearHistory()
     {
         string data = Path.Combine(root,"data");
         DateTime end = Start.AddSeconds(10);
@@ -120,16 +120,6 @@ internal static class VerifyM3
             store.AddFrame(Start);
             store.FlushThrough(Start.AddSeconds(1));
             store.AddFrame(Start.AddSeconds(2));
-            string named = Path.Combine(root,"named"), anon = Path.Combine(root,"anon"), all = Path.Combine(root,"all");
-            CsvExporter.Export(store,named,Start,end,false,CsvSeries.FramesAndEvents);
-            CsvExporter.Export(store,anon,Start,end,true,CsvSeries.Summary);
-            CsvExporter.Export(store,all,Start,end,true,CsvSeries.All);
-            Check(Directory.GetFiles(named).Length == 2 && File.ReadAllText(Path.Combine(named,"frames.csv")).Contains("ClockRacer.exe"), "names");
-            Check(Directory.GetFiles(anon).Length == 1 && File.ReadAllText(Path.Combine(anon,"summary.csv")).Contains("session_01"), "anonymous summary");
-            Check(Directory.GetFiles(all).Length == 4 && Directory.GetFiles(all).All(f => !File.ReadAllText(f).Contains("ClockRacer")), "anonymous selection");
-            string hw = Path.Combine(root,"hw");
-            CsvExporter.Export(store,hw,Start,end,false,CsvSeries.Hardware);
-            Check(Directory.GetFiles(hw).Single().EndsWith("hardware.csv"), "hardware only");
             string keep = Path.Combine(data,"fc1-h-other.bin");
             File.WriteAllText(keep,"unrelated");
             store.Clear();
@@ -145,7 +135,7 @@ internal static class VerifyM3
     {
         var exe = new FileInfo(Path.Combine(Bin,"FanClock.exe"));
         string portable = Path.Combine(Bin,"release","FanClock-portable.zip");
-        Check(exe.Length < 250000 && new FileInfo(portable).Length < 150000, "release budget");
+        Check(exe.Length < 250000 && new FileInfo(portable).Length < 130000, "release budget");
         using (var zip = ZipFile.OpenRead(portable))
         {
             var names = new[] { "FanClock.exe", "LICENSE", "THIRD-PARTY-NOTICES.md", "README.md" };
@@ -161,10 +151,11 @@ internal static class VerifyM3
         {
             foreach (var name in new[] { "LICENSE","AGENTS.md","Build.ps1","README.md","CONTRIBUTING.md","THIRD-PARTY-NOTICES.md",
                 "src/app.manifest","src/ChartCanvas.cs","src/MainWindow.cs","src/PresentStream.cs",
-                "tests/VerifyM3.cs","tests/VerifyReview.cs","docs/PRD-FanClock.md" })
+                "tests/VerifyM3.cs","tests/VerifyControl.cs","src/AsusControl.cs","tests/VerifyReview.cs","docs/PRD-FanClock.md" })
                 Check(zip.GetEntry(name) != null, "missing " + name);
             Check(zip.Entries.All(e => !e.FullName.StartsWith("bin/") && !e.FullName.StartsWith(".git/") &&
                 !e.FullName.Contains("..") && !new[] { ".exe", ".dll", ".bin", ".csv", ".tmp", ".zip" }.Contains(Path.GetExtension(e.Name))), "clean source");
+            Check(zip.GetEntry("src/CsvExporter.cs") == null, "no legacy exporter");
         }
     }
 
@@ -176,7 +167,7 @@ internal static class VerifyM3
         Directory.CreateDirectory(root);
         try
         {
-            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,CsvAndClear })
+            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,ClearHistory })
             {
                 test();
                 Console.WriteLine("PASS " + test.Method.Name);

@@ -24,7 +24,11 @@ namespace FanClock
     [DataContract]
     public sealed class Settings
     {
-        [DataMember] public bool OverlayEnabled, AnonymizeCsvByDefault;
+        [DataMember] public bool OverlayEnabled;
+        [DataMember] internal bool ControlEnabled, StartupEnabled;
+        [DataMember] internal int StartupDefaultIndex = 2;
+        [DataMember] internal string ControlModel;
+        [DataMember] internal ProfileConfig[] Profiles;
         [DataMember] public bool CloseToTray = true;
         [DataMember] public CompactAnchor CompactAnchor;
         private int font = 14;
@@ -38,7 +42,7 @@ namespace FanClock
         private string ModeName { get { return TrayMode.ToString(); } set { TrayMode = SettingsStore.Parse<TrayMode>(value); } }
 
         [OnDeserializing]
-        private void Defaults(StreamingContext context) { font = 14; CloseToTray = true; }
+        private void Defaults(StreamingContext context) { font = 14; CloseToTray = true; StartupDefaultIndex = 2; }
     }
 
     public sealed class SettingsStore

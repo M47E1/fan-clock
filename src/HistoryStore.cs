@@ -4,11 +4,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 
 namespace FanClock
 {
-    public enum EventKind : byte { SessionSwitch, SourceChange, Anomaly, Sleep, Wake, Background, Gap, Foreground }
+    public enum EventKind : byte { SourceChange, Sleep, Wake, Background, Gap }
     public struct HistoryEvent { public DateTime TimestampUtc; public EventKind Kind; }
 
     internal sealed class FrameBlock
@@ -41,16 +40,16 @@ namespace FanClock
     {
         private const long Chunk = 5 * TimeSpan.TicksPerMinute;
         private const long HardwareLife = TimeSpan.TicksPerDay, FrameLife = 6 * TimeSpan.TicksPerHour;
-        private const int Slots = 600, SlotSize = 8 + 8 + 1 + 6 * (8 + 1 + 1), EventSize = 9;
-        private const int Capacity = 16384;
+        private const int Slots = 600, SlotSize = 8 + 8 + 1 + 6 * (8 + 1 + 1);
+        internal const int Capacity = 16384;
         private readonly object gate = new object();
         private readonly string root;
         private readonly Func<DateTime> clock;
         private readonly uint[] pending = new uint[Capacity];
         private readonly byte[] buffer = new byte[Capacity * 4];
         private FrameBlock current;
-        private GameSession lastSession;
-        private FpsSource lastSource;
+        // Only transient segment boundaries; no persistent event log.
+        private readonly Queue<HistoryEvent> breaks = new Queue<HistoryEvent>();
         private int used;
         private long rotated = -1, lastFrame = -1, confirmed;
         private long hardwareOrigin = -1, nextSlot, appendLength;
@@ -93,7 +92,7 @@ namespace FanClock
             lock (gate)
             {
                 current = null;
-                lastSession = null;
+                breaks.Clear();
                 hardwareOrigin = -1;
                 appendPath = null;
                 lastFrame = -1;
@@ -132,23 +131,21 @@ namespace FanClock
                         throw new IOException("Frame trim failed: Win32=" + code);
                     }
                 }
-                else TrimFixed(path, name[4] == 'h', cutoff);
+                else if (name[4] == 'h') TrimFixed(path, cutoff); // old event files simply age out
             }
             rotated = Bucket(now);
         }
 
-        private static void TrimFixed(string path, bool hardware, long cutoff)
+        private static void TrimFixed(string path, long cutoff)
         {
-            int size = hardware ? SlotSize : EventSize, kept = 0;
+            int size = SlotSize, kept = 0;
             byte[] bytes = File.ReadAllBytes(path);
             for (int i = 0; i + size <= bytes.Length; i += size)
             {
                 if (BitConverter.ToInt64(bytes, i) < cutoff) { Array.Clear(bytes, i, size); continue; }
-                if (!hardware) Buffer.BlockCopy(bytes, i, bytes, kept, size);
                 kept += size;
             }
             if (kept == 0) { File.Delete(path); return; }
-            if (!hardware) Array.Resize(ref bytes, kept);
             File.WriteAllBytes(path, bytes);
         }
 
@@ -158,7 +155,6 @@ namespace FanClock
             {
                 long t = Ticks(snapshot.TimestampUtc);
                 if (t < CheckClock() - HardwareLife) return;
-                bool anomaly = false;
                 using (var file = File.Open(FileFor('h', t), FileMode.OpenOrCreate, FileAccess.ReadWrite))
                 using (var w = new BinaryWriter(file))
                 {
@@ -186,11 +182,9 @@ namespace FanClock
                         w.Write(r.Value ?? double.NaN);
                         w.Write((byte)r.Source);
                         w.Write((byte)r.Quality);
-                        anomaly |= r.Quality == SampleQuality.Anomaly;
                     }
                     nextSlot++;
                 }
-                if (anomaly) Log(snapshot.TimestampUtc, EventKind.Anomaly);
             }
         }
 
@@ -200,13 +194,8 @@ namespace FanClock
             {
                 if (current != null && (kind == EventKind.Sleep || kind == EventKind.Background || kind == EventKind.Gap))
                     EndSegment(utc);
-                long t = Ticks(utc);
-                if (t < CheckClock() - HardwareLife) return;
-                using (var w = new BinaryWriter(new FileStream(FileFor('e', t), FileMode.Append, FileAccess.Write)))
-                {
-                    w.Write(t);
-                    w.Write((byte)kind);
-                }
+                if (breaks.Count == 128) breaks.Dequeue();
+                breaks.Enqueue(new HistoryEvent { TimestampUtc = utc, Kind = kind });
             }
         }
 
@@ -215,24 +204,23 @@ namespace FanClock
             return new Reading(r.ReadDouble(), (SensorSource)r.ReadByte(), (SampleQuality)r.ReadByte());
         }
 
-        private IEnumerable<long> Chunks(char kind, long from, long to, CancellationToken stop)
+        private IEnumerable<long> Chunks(char kind, long from, long to)
         {
             for (long origin = Bucket(from); origin < to; origin += Chunk)
             {
-                stop.ThrowIfCancellationRequested();
                 if (File.Exists(FileFor(kind, origin))) yield return origin;
             }
         }
 
-        public IEnumerable<HardwareSnapshot> Hardware(DateTime start, DateTime end, CancellationToken stop = default(CancellationToken))
+        public IEnumerable<HardwareSnapshot> Hardware(DateTime start, DateTime end)
         {
-            lock (gate) return ReadHardware(start, end, stop).ToArray();
+            lock (gate) return ReadHardware(start, end).ToArray();
         }
 
-        private IEnumerable<HardwareSnapshot> ReadHardware(DateTime start, DateTime end, CancellationToken stop)
+        private IEnumerable<HardwareSnapshot> ReadHardware(DateTime start, DateTime end)
         {
             long now = CheckClock(), from = Math.Max(Ticks(start), now - HardwareLife), to = Math.Min(Ticks(end), now + 1);
-            foreach (long origin in Chunks('h', from, to, stop))
+            foreach (long origin in Chunks('h', from, to))
             using (var r = new BinaryReader(File.OpenRead(FileFor('h', origin))))
             {
                 while (r.BaseStream.Position + SlotSize <= r.BaseStream.Length)
@@ -246,22 +234,9 @@ namespace FanClock
             }
         }
 
-        public IEnumerable<HistoryEvent> Events(DateTime start, DateTime end, CancellationToken stop = default(CancellationToken))
+        public IEnumerable<HistoryEvent> Events(DateTime start, DateTime end)
         {
-            lock (gate) return ReadEvents(start, end, stop).ToArray();
-        }
-
-        private IEnumerable<HistoryEvent> ReadEvents(DateTime start, DateTime end, CancellationToken stop)
-        {
-            long now = CheckClock(), from = Math.Max(Ticks(start), now - HardwareLife), to = Math.Min(Ticks(end), now + 1);
-            foreach (long origin in Chunks('e', from, to, stop))
-            using (var r = new BinaryReader(File.OpenRead(FileFor('e', origin))))
-                while (r.BaseStream.Position + EventSize <= r.BaseStream.Length)
-                {
-                    long t = r.ReadInt64();
-                    var kind = (EventKind)r.ReadByte();
-                    if (t >= from && t < to) yield return new HistoryEvent { TimestampUtc = Utc(t), Kind = kind };
-                }
+            lock (gate) return breaks.Where(e => e.TimestampUtc >= start && e.TimestampUtc < end).ToArray();
         }
 
         public void BeginSegment(GameSession session, FpsSource source, DateTime utc)
@@ -271,11 +246,6 @@ namespace FanClock
                 if (session == null) throw new ArgumentNullException("session");
                 if (current != null) EndSegment(utc);
                 long t = Ticks(utc);
-                if (!session.Equals(lastSession)) Log(utc, EventKind.SessionSwitch);
-                if (lastSession != null && source != lastSource) Log(utc, EventKind.SourceChange);
-                Log(utc, EventKind.Foreground);
-                lastSession = session;
-                lastSource = source;
                 current = new FrameBlock { Session = session, Segment = Guid.NewGuid(), Source = source,
                     Origin = Bucket(t), Start = t, Offsets = pending };
                 lastFrame = t - 1;
@@ -442,8 +412,7 @@ namespace FanClock
             appendPath = path;
         }
 
-        internal List<FrameBlock> Frames(DateTime start, DateTime end, out DateTime effectiveStart, out DateTime effectiveEnd,
-            CancellationToken stop = default(CancellationToken))
+        internal List<FrameBlock> Frames(DateTime start, DateTime end, out DateTime effectiveStart, out DateTime effectiveEnd)
         {
             lock (gate)
             {
@@ -453,7 +422,7 @@ namespace FanClock
                 var result = new List<FrameBlock>();
                 var readBuffer = new byte[Capacity * 4];
                 if (from < to)
-                    foreach (long origin in Chunks('f', from, to, stop)) result.AddRange(ReadBlocks(FileFor('f', origin), origin, from, to, readBuffer));
+                    foreach (long origin in Chunks('f', from, to)) result.AddRange(ReadBlocks(FileFor('f', origin), origin, from, to, readBuffer));
                 long tailEnd = Math.Max(confirmed, lastFrame + 1);
                 if (current != null && from < to && tailEnd > current.Start && from < tailEnd && to > current.Start)
                 {

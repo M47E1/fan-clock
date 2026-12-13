@@ -126,13 +126,13 @@ namespace FanClock
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        internal static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
             uint mode, uint attributes, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, uint[] request, uint size,
+        internal static extern bool DeviceIoControl(SafeFileHandle handle, uint code, uint[] request, uint size,
             [Out] uint[] reply, uint replySize, out uint bytes, IntPtr overlapped);
 
-        private static SafeFileHandle OpenRead(string path)
+        internal static SafeFileHandle OpenRead(string path)
         {
             return CreateFile(path, 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         }

@@ -1,28 +1,30 @@
 using System;
-using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace FanClock
 {
     internal sealed partial class MainWindow
     {
-        private readonly CheckBox overlayBox = Check("覆盖游戏"), privateBox = Check("导出 CSV 默认匿名");
-        private readonly WrapPanel corners = new WrapPanel(), trayModes = new WrapPanel(), closeModes = new WrapPanel();
-        private readonly TextBlock fontLabel = Text("",14,Ink,true);
+        private readonly CheckBox overlayBox = Check("覆盖游戏"), startupBox = Check("开机自启");
+        private readonly UniformGrid corners = new UniformGrid { Rows = 1 }, trayModes = new UniformGrid { Rows = 1 }, closeModes = new UniformGrid { Rows = 1 };
+        private readonly TextBox fontLabel = NumberBox("覆盖字号","px");
         private readonly TextBlock[] diagnostics = new TextBlock[7];
+        private readonly UniformGrid defaults = new UniformGrid { Rows = 1 };
         private bool probing;
 
-        private static void Setting(StackPanel panel, string title, UIElement field)
+        private static void Setting(StackPanel panel, string title, FrameworkElement field)
         {
             var t = Text(title,12,Dim);
-            t.Margin = new Thickness(4,14,0,5);
+            t.Margin = new Thickness(0,16,0,6);
             panel.Children.Add(t);
-            panel.Children.Add(field);
+            var options = field as UniformGrid;
+            panel.Children.Add(options == null ? field : Rail(options,4));
         }
 
-        private void Options(WrapPanel panel, string[] labels, Action<int> set)
+        private void Options(UniformGrid panel, string[] labels, Action<int> set)
         {
             for (int i = 0; i < labels.Length; i++)
             {
@@ -30,99 +32,155 @@ namespace FanClock
                 panel.Children.Add(Btn(labels[i], delegate { set(index); save(); }));
             }
         }
-        private static void Highlight(Panel panel, int index)
-        {
-            for (int i = 0; i < panel.Children.Count; i++) Mark((Button)panel.Children[i], index == i);
-        }
-
         internal void SyncSettings()
         {
+            bool was = syncing;
+            syncing = true;
             topOverlay.IsChecked = overlayBox.IsChecked = settings.OverlayEnabled;
-            anonymous.IsChecked = selectionAnonymous.IsChecked = privateBox.IsChecked = settings.AnonymizeCsvByDefault;
+            startupBox.IsChecked = settings.StartupEnabled;
+            syncing = was;
+            Highlight(defaults, profiles.StartupDefaultIndex);
+            RefreshProfiles();
             Highlight(corners, (int)settings.OverlayCorner);
             Highlight(trayModes, (int)settings.TrayMode);
             Highlight(closeModes, settings.CloseToTray ? 0 : 1);
-            fontLabel.Text = "  " + settings.OverlayFontSize + "  ";
+            fontLabel.Text = settings.OverlayFontSize.ToString();
         }
 
         private FrameworkElement SettingsPage()
         {
-            var panel = new Grid { Margin = new Thickness(11) };
-            panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310) });
-            panel.ColumnDefinitions.Add(new ColumnDefinition());
+            var panel = new Grid { Margin = new Thickness(14,6,14,14) };
+            panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1,GridUnitType.Star), MinWidth = 300 });
+            panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25,GridUnitType.Star) });
+            panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            panel.RowDefinitions.Add(new RowDefinition());
             var controls = new StackPanel();
-            controls.Children.Add(Text("显示与偏好",18,Ink,true));
-            Note(controls,"更改后立即保存在当前用户的电脑上。");
-            overlayBox.Click += delegate { toggle(); };
-            controls.Children.Add(overlayBox);
+            controls.Children.Add(Pair(Heading("游戏覆盖","M3,3 H17 Q19,3 19,5 V13 Q19,15 17,15 H3 Q1,15 1,13 V5 Q1,3 3,3 M6,18 H14 M10,15 V18 M5,10 H8 L10,6 L12,11 L14,8 H16",Green),overlayBox));
+            BindToggle(overlayBox, toggle);
             Options(corners,new[] { "左上", "右上", "左下", "右下" }, i => settings.OverlayCorner = (OverlayCorner)i);
             Setting(controls,"覆盖位置",corners);
-            var size = Row();
-            size.Children.Add(Btn("−",delegate { settings.OverlayFontSize--; save(); }));
-            size.Children.Add(fontLabel);
-            size.Children.Add(Btn("+",delegate { settings.OverlayFontSize++; save(); }));
-            size.Children.Add(Text("    11 – 24",12,Dim));
-            Setting(controls,"覆盖字号",size);
-            Options(trayModes,new[] { "最高风扇转速", "CPU 温度" },i => settings.TrayMode = (TrayMode)i);
-            Setting(controls,"托盘读数",trayModes);
-            Options(closeModes,new[] { "最小化到托盘", "退出程序" },i => settings.CloseToTray = i == 0);
-            Setting(controls,"点击关闭按钮时",closeModes);
-            privateBox.Click += delegate { SetAnonymous(privateBox); };
-            Setting(controls,"隐私",privateBox);
-            Place(panel,Card(controls),0,0);
+            var slider = ScaleFor(fontLabel,11,24,Gold);
+            slider.Margin = new Thickness(0,0,15,0);
+            fontLabel.IsReadOnly = true;
+            fontLabel.Focusable = false;
+            slider.ValueChanged += delegate {
+                int size = (int)slider.Value;
+                if (settings.OverlayFontSize != size) { settings.OverlayFontSize = size; save(); }
+            };
+            Setting(controls,"覆盖字号",Pair(slider,fontLabel));
+            var note = Text("反作弊、HDR 或独占全屏可能阻止覆盖显示。",12,Dim);
+            note.Margin = new Thickness(0,15,0,3);
+            controls.Children.Add(note);
+            controls.Children.Add(new Border { Height = 1, Background = Rim, Margin = new Thickness(0,18,0,17) });
+            var preferences = new DockPanel();
+            DockPanel.SetDock(controls,Dock.Top);
+            preferences.Children.Add(controls);
+            var desktop = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            desktop.Children.Add(Heading("桌面与托盘","M2,3 H18 V16 H2 Z M2,12 H18 M14,14 H16",Blue));
+            Options(trayModes,new[] { "最高转速", "CPU 温度" },i => settings.TrayMode = (TrayMode)i);
+            Setting(desktop,"托盘显示",trayModes);
+            Options(closeModes,new[] { "留托盘", "退出" },i => settings.CloseToTray = i == 0);
+            Setting(desktop,"点击关闭按钮时",closeModes);
+            var clear = Btn("清除历史数据",ClearHistory);
+            clear.Foreground = Gold;
+            clear.HorizontalAlignment = HorizontalAlignment.Stretch;
+            clear.Margin = new Thickness(0,20,0,0);
+            DockPanel.SetDock(clear,Dock.Bottom);
+            preferences.Children.Add(clear);
+            preferences.Children.Add(desktop);
+            var left = Card(preferences);
+            Grid.SetRowSpan(left,2);
+            Place(panel,left,0,0);
 
             var status = new StackPanel();
-            var header = new DockPanel();
+            status.Children.Add(Pair(Heading("启动偏好","M10,1 V9 M5.5,4 A8,8 0 1 0 14.5,4",Gold),startupBox));
+            Options(defaults, Profiles.Names, i => profiles.StartupDefaultIndex = i);
+            for (int i = 0; i < defaults.Children.Count; i++)
+            {
+                var button = (Button)defaults.Children[i];
+                button.ToolTip = Profiles.Names[i];
+                System.Windows.Automation.AutomationProperties.SetName(button,Profiles.Names[i]);
+            }
+            Setting(status,"开机默认档", defaults);
+            BindToggle(startupBox, delegate {
+                bool enabled = startupBox.IsChecked == true;
+                bool previous = settings.StartupEnabled;
+                try
+                {
+                    StartupShortcut.Set(enabled);
+                    settings.StartupEnabled = enabled;
+                    if (!save())
+                    {
+                        settings.StartupEnabled = previous;
+                        try { StartupShortcut.Set(previous); } catch { }
+                        bool was = syncing;
+                        syncing = true;
+                        startupBox.IsChecked = previous;
+                        syncing = was;
+                        ShowNotice("自启设置写入磁盘失败，已恢复快捷方式状态。");
+                    }
+                    else ShowNotice(null);
+                }
+                catch (Exception ex)
+                {
+                    bool was = syncing;
+                    syncing = true;
+                    startupBox.IsChecked = previous;
+                    syncing = was;
+                    ShowNotice("无法修改启动快捷方式：" + ex.GetBaseException().Message);
+                }
+            });
+            var explanation = Text("登录时启动到托盘。仅在自启和硬件控制均开启时应用默认档。",12,Dim);
+            explanation.Margin = new Thickness(0,13,0,2);
+            startupBox.ToolTip = "仅管理当前用户的 FanClock 启动快捷方式";
+            status.Children.Add(explanation);
+            Place(panel,Card(status),0,1);
+            var details = new DockPanel();
             var refresh = Btn("刷新诊断", RefreshDiagnostics);
-            DockPanel.SetDock(refresh,Dock.Right);
-            header.Children.Add(refresh);
-            header.Children.Add(Text("只读诊断",18,Ink,true));
-            status.Children.Add(header);
-            string[] names = { "ATKACPI 只读", "NVIDIA PCI D-State / NVML", "PawnIO 驱动", "LibreHardwareMonitorLib",
+            var header = Pair(Heading("硬件与组件","M4,4 H16 V16 H4 Z M8,8 H12 V12 H8 Z M8,1 V4 M12,1 V4 M8,16 V19 M12,16 V19 M1,8 H4 M1,12 H4 M16,8 H19 M16,12 H19",Green),refresh);
+            header.Margin = new Thickness(0,0,0,8);
+            DockPanel.SetDock(header,Dock.Top);
+            details.Children.Add(header);
+            var components = new UniformGrid { Columns = 1 };
+            details.Children.Add(components);
+            string[] names = { "ASUS ACPI", "NVIDIA PCI D-State / NVML", "PawnIO 驱动", "LibreHardwareMonitorLib",
                 "PresentMon 服务与 API", "Performance Log Users 组", "游戏覆盖渲染后端" };
             for (int i = 0; i < names.Length; i++)
             {
-                var row = new WrapPanel();
                 var name = Text(names[i],12,Dim);
-                name.Width = 201;
+                name.Width = 149;
+                var row = new DockPanel();
                 row.Children.Add(name);
                 diagnostics[i] = Text("等待检测",12,Ink);
+                diagnostics[i].TextAlignment = TextAlignment.Right;
+                diagnostics[i].TextWrapping = TextWrapping.NoWrap;
+                diagnostics[i].TextTrimming = TextTrimming.CharacterEllipsis;
                 row.Children.Add(diagnostics[i]);
-                status.Children.Add(new Border { Child = row, BorderBrush = Rim, BorderThickness = new Thickness(0,0,0,1),
-                    Padding = new Thickness(0,10,0,10) });
+                components.Children.Add(new Border { Child = row, BorderBrush = Rim, BorderThickness = new Thickness(0,0,0,i == 6 ? 0 : 1),
+                    Padding = new Thickness(0,9,0,9) });
             }
-            var links = new WrapPanel { Margin = new Thickness(0,16,0,2) };
-            links.Children.Add(Link("PawnIO ↗","https://pawnio.eu/"));
-            links.Children.Add(Link("Intel PresentMon ↗","https://github.com/GameTechDev/PresentMon/releases"));
-            links.Children.Add(Link("G-Helper ↗","https://github.com/seerge/g-helper"));
-            status.Children.Add(links);
-            Note(status,"FanClock 仅读取数据。风扇曲线、四档模式和 CPU / GPU 功耗控制由 G-Helper 管理。以上链接仅在点击后打开，不自动安装任何组件。");
-            Note(status,"未签名程序、反作弊限制、HDR 或独占全屏可能使覆盖不可见或颜色异常。优先使用无边框窗口。不会注入游戏或绕过限制。");
-            Place(panel,Card(status),0,1);
+            Place(panel,Card(details),1,1);
             SyncSettings();
             return panel;
         }
 
-        private Button Link(string label, string url)
+        private void Diagnostic(int i, string text, string detail = null)
         {
-            var b = Btn(label, delegate {
-                try { using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { } }
-                catch (Exception e) { ShowNotice("无法打开链接：" + e.Message); }
-            });
-            b.ToolTip = url;
-            b.Foreground = Blue;
-            return b;
+            diagnostics[i].Text = text;
+            diagnostics[i].ToolTip = detail ?? text;
         }
 
         private void DeviceStatus()
         {
             var hw = worker == null ? null : worker.Telemetry;
-            diagnostics[0].Text = sensorError ?? (hw == null || hw.AsusStatus == null ? "等待采样" :
-                hw.AsusStatus.StartsWith("read") ? "只读句柄 · 仅 DSTS" : hw.AsusStatus);
-            diagnostics[1].Text = sample.GpuState + "  ·  " + (hw == null ? "—" : hw.NvmlStatus) +
-                (sample.GpuState == GpuState.SleepingD3 ? "\n" + PresentMonBridge.Sleeping : "");
-            diagnostics[6].Text = overlay == null || !settings.OverlayEnabled ? "已关闭" :
-                (overlay.BackendName ?? "等待前台游戏") + (overlay.LastError == null ? "" : " · " + overlay.LastError);
+            var caps = profiles.Caps;
+            Diagnostic(0,sensorError ?? (caps.Supported ? "支持控制  ·  " + caps.MaxWatts + " W" : "只读监测"),
+                sensorError ?? (caps.Product + "\n" + caps.Summary));
+            Diagnostic(1,sample.GpuState == GpuState.SleepingD3 ? "D3  ·  独显休眠" :
+                sample.GpuState + "  ·  " + (hw == null ? "—" : hw.NvmlStatus),
+                sample.GpuState == GpuState.SleepingD3 ? PresentMonBridge.Sleeping : null);
+            Diagnostic(6,overlay == null || !settings.OverlayEnabled ? "已关闭" :
+                (overlay.BackendName ?? "等待前台游戏") + (overlay.LastError == null ? "" : " · " + overlay.LastError));
         }
 
         private async void RefreshDiagnostics()
@@ -132,14 +190,19 @@ namespace FanClock
             probing = true;
             try
             {
-                string[] statuses = await Task.Run(() => new[] {
-                    HardwareTelemetry.ProbePawnIO(), LibreCpu.Probe(),
-                    PresentMonBridge.ServiceStatus() + "\nShared: " + PresentMonBridge.ServiceStatus("PresentMonSharedService") +
-                        "\nLoader " + (PresentMonBridge.LoaderPath == null ? "未找到" : "可用") +
-                        " · API2 " + (PresentMonBridge.ApiPath == null ? "未找到" : "可用"),
-                    Program.LogUsers() });
+                var report = await Task.Run(() => new {
+                    Pawn = HardwareTelemetry.ProbePawnIO(), Lhm = LibreCpu.Probe(),
+                    Service = PresentMonBridge.ServiceStatus(), Shared = PresentMonBridge.ServiceStatus("PresentMonSharedService"),
+                    Loader = PresentMonBridge.LoaderPath, Api = PresentMonBridge.ApiPath, Users = Program.LogUsers()
+                });
                 if (closed) return;
-                for (int i = 0; i < statuses.Length; i++) diagnostics[2+i].Text = statuses[i];
+                Diagnostic(2,report.Pawn.StartsWith("unavailable") ? "不可用" : "可用",report.Pawn);
+                Diagnostic(3,report.Lhm.StartsWith("metadata") ? "已检测到" : report.Lhm == "absent" ? "未找到" : "不可用",report.Lhm);
+                bool running = report.Service == "Running" || report.Shared == "Running";
+                Diagnostic(4,(running ? "运行中" : "未运行或不可用") + (report.Api == null ? "  ·  缺少 API" : "  ·  API 2"),
+                    report.Service + "\nShared: " + report.Shared + "\nLoader: " + (report.Loader ?? "未找到") +
+                    "\nAPI2: " + (report.Api ?? "未找到"));
+                Diagnostic(5,report.Users == "yes" ? "已加入" : report.Users == "no" ? "未加入" : "未知",report.Users);
             }
             catch (Exception e) { ShowNotice("诊断失败：" + e.Message); }
             finally { probing = false; }

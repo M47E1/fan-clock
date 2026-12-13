@@ -1,12 +1,11 @@
 using System;
-using System.Linq;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
 
@@ -14,24 +13,24 @@ namespace FanClock
 {
     internal sealed partial class MainWindow : Window
     {
-        private static readonly Brush Base = CompactWindow.Paint("#0B1614"), Surface = CompactWindow.Paint("#10211E"),
-            Rim = CompactWindow.Paint("#1D3831"), Dim = CompactWindow.Paint("#A0B8B0"), Green = CompactWindow.Paint("#9FE870"),
-            Blue = CompactWindow.Paint("#7CD4FD"), Ink = CompactWindow.Paint("#F1FAF5"), Gold = CompactWindow.Paint("#FFCF86");
-        private static readonly ControlTemplate ButtonSkin = MakeButton();
         private readonly Settings settings;
-        private readonly Action toggle, save;
+        private readonly Action toggle;
+        private readonly Func<bool> save;
         private readonly CaptureWorker worker;
         private readonly GameOverlay overlay;
         private readonly Grid root = new Grid(), bar = new Grid(), dashboard = new Grid();
         private readonly UniformGrid cards = new UniformGrid();
         private readonly StackPanel tabs = Row();
+        private Border tabRail;
         private readonly ContentControl body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch };
         private readonly ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         private readonly FrameworkElement[] pages;
         private readonly CheckBox topOverlay = Check("覆盖游戏");
-        private readonly TextBlock[] rpm = new TextBlock[2], values = new TextBlock[2], sources = new TextBlock[2];
-        private readonly TextBlock game = Text("", 14, Ink, true), score = Text("", 17, Gold, true), frameNote = Text("", 11, Dim);
+        private readonly TextBlock[] rpm = new TextBlock[2], temps = new TextBlock[2], watts = new TextBlock[2], sources = new TextBlock[2];
+        private readonly Border[] meters = new Border[2];
+        private readonly TextBlock gpuState = Text("—",11,Blue,true), game = Text("",13,Ink,true),
+            rate = Text("—",32,Ink,true), low = Text("—",32,Ink,true), fpsLabel = Text("FPS",12,Gold,true), frameNote = Text("",11,Dim);
         private readonly TextBlock notice = Text("", 12, Gold);
         private readonly DispatcherTimer clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private HardwareSnapshot sample = new HardwareSnapshot();
@@ -40,19 +39,22 @@ namespace FanClock
         private bool closed, narrow;
         private string sensorError;
 
-        internal MainWindow(Settings prefs, Action toggleOverlay, Action persist, Action compact, Action<Button> choose,
-            Action minimize, CaptureWorker capture, GameOverlay renderer)
+        internal MainWindow(Settings prefs, Action toggleOverlay, Func<bool> persist, Action compact, Action<Button> choose,
+            Action minimize, CaptureWorker capture, GameOverlay renderer, Profiles book)
         {
             settings = prefs;
+            profiles = book;
             toggle = toggleOverlay;
             save = persist;
             worker = capture;
             overlay = renderer;
             Title = "风扇时钟 FanClock";
             Background = Base;
-            root.Background = Base;
+            root.Background = new LinearGradientBrush(UiTheme.Paint("#111E20").Color, UiTheme.Base.Color, 90);
+            root.Resources.MergedDictionaries.Add(UiTheme.Skins);
+            UiTheme.TypographyFor(root);
             Foreground = Ink;
-            FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+            FontFamily = UiTheme.Font;
             FontSize = 13;
             UseLayoutRounding = true;
             WindowStyle = WindowStyle.None;
@@ -73,7 +75,7 @@ namespace FanClock
             notice.Visibility = Visibility.Collapsed;
             notice.Margin = new Thickness(22,0,22,10);
             Place(root, notice, 2, 0);
-            pages = new[] { MonitorPage(choose), EventsPage(), SettingsPage() };
+            pages = new[] { MonitorPage(choose), ControlPage(), SettingsPage() };
             scroll.SizeChanged += delegate { Layout(scroll.ActualWidth, scroll.ActualHeight); };
             chart.SizeChanged += delegate { nextLoad = DateTime.MinValue; };
             clock.Tick += delegate { Tick(); };
@@ -84,84 +86,20 @@ namespace FanClock
             Closed += delegate { closed = true; clock.Stop(); DropView(); };
             PreviewKeyDown += Keys;
             if (worker != null) worker.Ready += store => { history = store; Tick(true); };
-            Layout(Width, Height - 66);
+            Layout(Width, Height - 99);
             Navigate(0);
         }
 
-        private static ControlTemplate MakeButton()
+        private void BindToggle(CheckBox box, Action onChange)
         {
-            var skin = new ControlTemplate(typeof(Button));
-            var border = new FrameworkElementFactory(typeof(Border));
-            border.Name = "Outline";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
-            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(PaddingProperty));
-            border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
-            var label = new FrameworkElementFactory(typeof(ContentPresenter));
-            label.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            label.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-            border.AppendChild(label);
-            skin.VisualTree = border;
-            foreach (var property in new[] { IsMouseOverProperty, IsKeyboardFocusedProperty })
-            {
-                var trigger = new Trigger { Property = property, Value = true };
-                trigger.Setters.Add(new Setter(Border.BorderBrushProperty, Ink, "Outline"));
-                skin.Triggers.Add(trigger);
-            }
-            var off = new Trigger { Property = IsEnabledProperty, Value = false };
-            off.Setters.Add(new Setter(OpacityProperty, .45));
-            skin.Triggers.Add(off);
-            return skin;
-        }
-
-        private static TextBlock Text(string text, double size, Brush color, bool bold = false)
-        {
-            return new TextBlock { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap,
-                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
-        }
-        private static Button Btn(string label, Action run, bool accent = false)
-        {
-            var b = new Button { Content = label, FontSize = 12, Padding = new Thickness(11,5,11,5), MinHeight = 31,
-                VerticalAlignment = VerticalAlignment.Center, Template = ButtonSkin, Margin = new Thickness(2,2,2,2),
-                Cursor = Cursors.Hand, Background = accent ? Green : Rim, Foreground = accent ? Base : Ink };
-            b.Click += delegate { run(); };
-            return b;
-        }
-        private static void Mark(Button b, bool selected)
-        {
-            b.Background = selected ? Rim : Brushes.Transparent;
-            b.Foreground = selected ? Green : Dim;
-            b.FontWeight = selected ? FontWeights.Bold : FontWeights.Normal;
-            AutomationProperties.SetItemStatus(b, selected ? "已选中" : "");
-        }
-        private static CheckBox Check(string text)
-        {
-            return new CheckBox { Content = text, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6,5,10,5), Cursor = Cursors.Hand };
-        }
-        private static StackPanel Row() { return new StackPanel { Orientation = Orientation.Horizontal }; }
-        private static Border Card(UIElement content, double pad = 16)
-        {
-            return new Border { Background = Surface, BorderBrush = Rim, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12), Margin = new Thickness(5), Padding = new Thickness(pad), Child = content };
-        }
-        private static void Place(Grid panel, UIElement child, int row, int column)
-        {
-            Grid.SetRow(child, row);
-            Grid.SetColumn(child, column);
-            panel.Children.Add(child);
-        }
-        private static void Note(Panel panel, string text)
-        {
-            var t = Text(text, 12, Dim);
-            t.Margin = new Thickness(0,7,0,10);
-            panel.Children.Add(t);
+            RoutedEventHandler handler = delegate { if (!syncing) onChange(); };
+            box.Checked += handler;
+            box.Unchecked += handler;
         }
 
         private void BuildBar(Action compact, Action minimize)
         {
-            bar.Margin = new Thickness(16,10,12,9);
+            bar.Margin = new Thickness(20,13,16,6);
             bar.Background = Brushes.Transparent;
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition());
@@ -169,17 +107,12 @@ namespace FanClock
             bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var brand = Row();
-            var fan = new Canvas { Width = 30, Height = 30, Margin = new Thickness(0,0,9,0) };
-            for (int i = 0; i < 5; i++)
-                fan.Children.Add(new System.Windows.Shapes.Path { Fill = Green, Data = Geometry.Parse("M 14,11 C 6,8 16,-3 23,4 Q 17,5 17,11 Z"),
-                    RenderTransform = new RotateTransform(72*i,15,15) });
-            fan.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Margin = new Thickness(12.5,12.5,0,0), Fill = Green });
-            brand.Children.Add(fan);
-            brand.Children.Add(Text("风扇时钟", 17, Ink, true));
-            brand.Children.Add(Text("  FanClock", 14, Green, true));
-            brand.Margin = new Thickness(4,0,16,0);
+            brand.Children.Add(UiTheme.Fan(false));
+            brand.Children.Add(Text("风扇时钟",18,Ink,true));
+            brand.Children.Add(Text("  FanClock",14,Dim,true));
+            brand.Margin = new Thickness(0,0,20,0);
             Place(bar, brand, 0,0);
-            string[] names = { "实时监测", "事件与导出", "设置与诊断" };
+            string[] names = { "实时监测", "风扇与功耗", "设置" };
             for (int i = 0; i < names.Length; i++)
             {
                 int n = i;
@@ -188,13 +121,17 @@ namespace FanClock
                 b.ToolTip = "Ctrl+" + (i+1);
                 tabs.Children.Add(b);
             }
-            Place(bar, tabs, 0,1);
+            tabRail = Rail(tabs, 16);
+            tabRail.HorizontalAlignment = HorizontalAlignment.Left;
+            Place(bar, tabRail, 0,1);
             var commands = Row();
-            topOverlay.Click += delegate { toggle(); };
+            BindToggle(topOverlay, toggle);
+            topOverlay.Margin = new Thickness(0,0,16,0);
             commands.Children.Add(topOverlay);
             commands.Children.Add(Btn("小窗化", compact, true));
             var hide = Btn("—", minimize);
             var close = Btn("×", Close);
+            hide.Margin = new Thickness(8,0,0,0);
             close.FontSize = 16;
             hide.Background = close.Background = Brushes.Transparent;
             hide.ToolTip = "最小化到托盘";
@@ -204,11 +141,15 @@ namespace FanClock
             commands.Children.Add(hide);
             commands.Children.Add(close);
             Place(bar, commands, 0,2);
+            bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var strip = ProfileStrip();
+            Grid.SetColumnSpan(strip, 3);
+            Place(bar, strip, 2, 0);
             bar.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
                 else DragMove();
             };
-            root.Children.Add(new Border { Child = bar, BorderThickness = new Thickness(0,0,0,1), BorderBrush = Rim });
+            root.Children.Add(bar);
         }
 
         private void Keys(object sender, KeyEventArgs e)
@@ -219,28 +160,39 @@ namespace FanClock
                 e.Handled = true;
             }
             if (page == 0 && e.Key == Key.Escape) { chart.Live(); e.Handled = true; }
+            if (page == 1 && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Z &&
+                !(Keyboard.FocusedElement is TextBoxBase))
+            {
+                UndoCurve();
+                e.Handled = true;
+            }
         }
 
         private void Layout(double width, double height)
         {
-            narrow = width < 932;
-            Grid.SetRow(tabs, narrow ? 1 : 0);
-            Grid.SetColumn(tabs, narrow ? 0 : 1);
-            Grid.SetColumnSpan(tabs, narrow ? 3 : 1);
+            narrow = width < 890;
+            Grid.SetRow(tabRail, narrow ? 1 : 0);
+            Grid.SetColumn(tabRail, narrow ? 0 : 1);
+            Grid.SetColumnSpan(tabRail, narrow ? 3 : 1);
+            tabRail.Margin = new Thickness(0,narrow ? 9 : 0,0,0);
+            ControlLayout(height);
+            foreach (Border card in cards.Children)
+                card.Padding = narrow ? new Thickness(12,14,12,14) : new Thickness(20,16,20,16);
+            for (int i = 0; i < defaults.Children.Count; i++)
+                ((Button)defaults.Children[i]).Content = width < 740 ? Profiles.Names[i].Substring(0,1) : Profiles.Names[i];
             cards.Rows = narrow ? 1 : 3;
             cards.Columns = narrow ? 3 : 1;
-            dashboard.ColumnDefinitions[0].Width = narrow ? new GridLength(0) : new GridLength(258);
+            dashboard.ColumnDefinitions[0].Width = narrow ? new GridLength(0) : new GridLength(260);
             dashboard.RowDefinitions[0].Height = narrow ? GridLength.Auto : new GridLength(0);
             Grid.SetRow(cards, narrow ? 0 : 1);
             Grid.SetColumn(cards, narrow ? 1 : 0);
-            dashboard.Height = Math.Max(narrow ? 803 : 604, height - 22);
-            eventsPage.Height = Math.Max(500, height - 22);
+            dashboard.Height = Math.Max(narrow ? 680 : 508, height - 20);
         }
 
         private void Navigate(int index)
         {
             page = index;
-            for (int i = 0; i < tabs.Children.Count; i++) Mark((Button)tabs.Children[i], i == page);
+            Highlight(tabs, page);
             body.Content = pages[page];
             scroll.ScrollToTop();
             if (page == 2 && IsVisible) RefreshDiagnostics();
@@ -255,73 +207,108 @@ namespace FanClock
 
         private FrameworkElement MonitorPage(Action<Button> choose)
         {
-            dashboard.Margin = new Thickness(11);
+            dashboard.Margin = new Thickness(14,6,14,14);
             dashboard.ColumnDefinitions.Add(new ColumnDefinition());
             dashboard.ColumnDefinitions.Add(new ColumnDefinition());
             dashboard.RowDefinitions.Add(new RowDefinition());
             dashboard.RowDefinitions.Add(new RowDefinition());
             for (int i = 0; i < 2; i++)
             {
-                var color = i == 0 ? Green : Blue;
+                bool cpu = i == 0;
+                var ink = cpu ? UiTheme.Forest : Ink;
+                var muted = cpu ? UiTheme.Moss : Dim;
                 var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                panel.Children.Add(Text(i == 0 ? "CPU    /    处理器" : "GPU    /    独立显卡", 13, color, true));
+                var header = Row();
+                header.Children.Add(cpu ? (FrameworkElement)UiTheme.Fan(true) : Dot(Blue));
+                header.Children.Add(Text(cpu ? "CPU" : "GPU",16,ink,true));
+                header.Children.Add(Text(cpu ? "   处理器" : "   独立显卡",12,muted));
+                panel.Children.Add(Pair(header,cpu ? (UIElement)Text("风扇转速",11,muted) : Pill(gpuState,UiTheme.Paint("#1D2C30"))));
+
                 var speed = Row();
-                speed.Margin = new Thickness(0,4,0,3);
-                rpm[i] = Text("—", 35, Ink, true);
-                rpm[i].FontFamily = new FontFamily("Segoe UI");
-                rpm[i].Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+                rpm[i] = Text("—",41,ink,true);
                 speed.Children.Add(rpm[i]);
-                speed.Children.Add(Text("  RPM", 12, Dim, true));
-                panel.Children.Add(speed);
-                panel.Children.Add(values[i] = Text("—",16,color,true));
-                sources[i] = Text("等待采样",11,Dim);
-                sources[i].Margin = new Thickness(0,10,0,0);
-                panel.Children.Add(sources[i]);
-                cards.Children.Add(Card(panel));
+                speed.Children.Add(Text(" RPM",11,muted,true));
+                var stats = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+                stats.Children.Add(temps[i] = Text("—",15,ink,true));
+                stats.Children.Add(watts[i] = Text("—",15,ink,true));
+                temps[i].HorizontalAlignment = watts[i].HorizontalAlignment = HorizontalAlignment.Right;
+                stats.Margin = new Thickness(6,0,0,0);
+                var row = Pair(new Viewbox { Child = speed, StretchDirection = StretchDirection.DownOnly,
+                    HorizontalAlignment = HorizontalAlignment.Left }, stats);
+                row.Margin = new Thickness(0,3,0,8);
+                panel.Children.Add(row);
+                meters[i] = new Border { CornerRadius = new CornerRadius(3), Background = cpu ? UiTheme.Forest : Blue,
+                    HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+                var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Child = meters[i],
+                    Background = UiTheme.Paint(cpu ? "#B8D2B1" : "#1C2F33"), ToolTip = "转速参考刻度  0 – 7,000 RPM" };
+                track.SizeChanged += delegate { UpdateMeters(); };
+                panel.Children.Add(track);
+                sources[i] = Text("等待采样",12,muted);
+                sources[i].Margin = new Thickness(0,9,0,0);
+                sources[i].TextWrapping = TextWrapping.NoWrap;
+                panel.Children.Add(new Viewbox { Child = sources[i], HorizontalAlignment = HorizontalAlignment.Left,
+                    StretchDirection = StretchDirection.DownOnly });
+                var card = Card(panel);
+                if (cpu) { card.Background = UiTheme.Sage; card.BorderThickness = new Thickness(0); }
+                cards.Children.Add(card);
             }
             var play = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            play.Children.Add(Text("游戏    /    前台帧率", 13, Gold, true));
-            game.Margin = new Thickness(0,8,0,6);
+            var title = Row();
+            title.Children.Add(Dot(Gold));
+            title.Children.Add(Text("前台游戏",14,Ink,true));
+            Button lockGame = null;
+            lockGame = Btn("锁定进程  ▾", () => choose(lockGame));
+            lockGame.FontSize = 11;
+            lockGame.Padding = new Thickness(8,2,8,2);
+            lockGame.MinHeight = 26;
+            play.Children.Add(Pair(title,lockGame));
+            game.Margin = new Thickness(0,6,0,5);
             game.TextWrapping = TextWrapping.NoWrap;
             game.TextTrimming = TextTrimming.CharacterEllipsis;
             play.Children.Add(game);
-            score.TextWrapping = TextWrapping.NoWrap;
-            play.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly,
-                HorizontalAlignment = HorizontalAlignment.Left, Child = score });
-            frameNote.Margin = new Thickness(0,5,0,6);
-            frameNote.MaxHeight = 32;
+            var scores = new UniformGrid { Columns = 2 };
+            for (int i = 0; i < 2; i++)
+            {
+                var metric = new StackPanel();
+                metric.Children.Add(i == 0 ? fpsLabel : Text("1% Low",12,Gold,true));
+                metric.Children.Add(new Viewbox { Child = i == 0 ? rate : low, HorizontalAlignment = HorizontalAlignment.Left,
+                    StretchDirection = StretchDirection.DownOnly });
+                scores.Children.Add(new Border { Child = metric, BorderBrush = Rim,
+                    BorderThickness = new Thickness(i,0,0,0), Padding = new Thickness(18*i,0,0,0) });
+            }
+            play.Children.Add(scores);
+            frameNote.Margin = new Thickness(0,5,0,0);
+            frameNote.TextWrapping = TextWrapping.NoWrap;
             frameNote.TextTrimming = TextTrimming.CharacterEllipsis;
             play.Children.Add(frameNote);
-            Button lockGame = null;
-            lockGame = Btn("锁定进程  ▾", () => choose(lockGame));
-            lockGame.HorizontalAlignment = HorizontalAlignment.Left;
-            play.Children.Add(lockGame);
             cards.Children.Add(Card(play));
             Place(dashboard,cards,1,0);
             Place(dashboard,HistoryPanel(),1,1);
             return dashboard;
         }
 
-        private static string Number(Reading reading, string unit)
+        private void UpdateMeters()
         {
-            return reading.Value.HasValue ? reading.Value.Value.ToString("0.#") + unit : "—";
-        }
-        private void Age()
-        {
-            if (sample.TimestampUtc == default(DateTime))
+            for (int i = 0; i < 2; i++)
             {
-                foreach (var label in sources) { label.Text = "—"; label.ToolTip = null; }
-                return;
+                double? value = (i == 0 ? sample.CpuFanRpm : sample.GpuFanRpm).Value;
+                var track = (Border)meters[i].Parent;
+                track.Visibility = value.HasValue ? Visibility.Visible : Visibility.Hidden;
+                if (value.HasValue) meters[i].Width = track.ActualWidth * Math.Min(1,value.Value / 7000);
             }
-            double seconds = Math.Max(0, (DateTime.UtcNow - sample.TimestampUtc).TotalSeconds);
-            string age = seconds.ToString("0.0") + " 秒前";
+        }
+
+        private void Age(DateTime now)
+        {
+            double seconds = Math.Max(0, (now - sample.TimestampUtc).TotalSeconds);
             for (int i = 0; i < 2; i++)
             {
                 var fan = i == 0 ? sample.CpuFanRpm : sample.GpuFanRpm;
                 var power = i == 0 ? sample.CpuPowerW : sample.GpuPowerW;
                 var temp = i == 0 ? sample.CpuTempC : sample.GpuTempC;
-                sources[i].Text = fan.Source + "   ·   " + age + "\n温度 " + temp.Source + "   功耗 " +
-                    (power.Source == SensorSource.LibreHardwareMonitor ? "LHM" : power.Source.ToString());
+                sources[i].Text = sample.TimestampUtc == default(DateTime) ? "—" :
+                    (fan.Source == SensorSource.AsusDsts ? "ASUS DSTS" : fan.Source == SensorSource.None ? "未检测到转速" : fan.Source.ToString()) +
+                    (temp.Source == SensorSource.Nvml ? "  /  NVML" : "") + "   ·   " + seconds.ToString("0.0") + " 秒前";
                 sources[i].ToolTip = "转速 " + fan + "\n温度 " + temp + "\n功耗 " + power;
             }
         }
@@ -332,74 +319,45 @@ namespace FanClock
             if (sample != latest)
             {
                 sample = latest;
-                rpm[0].Text = Number(sample.CpuFanRpm, "");
-                rpm[1].Text = Number(sample.GpuFanRpm, "");
-                values[0].Text = Number(sample.CpuTempC, " °C") + "    " + CompactLayout.Watts(sample.CpuPowerW);
-                values[1].Text = sample.GpuState == GpuState.SleepingD3 ? "独显休眠" :
-                    Number(sample.GpuTempC, " °C") + "    " + CompactLayout.Watts(sample.GpuPowerW);
-                Age();
+                for (int i = 0; i < 2; i++)
+                {
+                    var fan = i == 0 ? sample.CpuFanRpm : sample.GpuFanRpm;
+                    var temp = i == 0 ? sample.CpuTempC : sample.GpuTempC;
+                    var power = i == 0 ? sample.CpuPowerW : sample.GpuPowerW;
+                    rpm[i].Text = fan.Value.HasValue ? fan.Value.Value.ToString("N0",CultureInfo.InvariantCulture) : "—";
+                    temps[i].Text = temp.Value.HasValue ? temp.Value.Value.ToString("0.#") + " °C" : "—";
+                    watts[i].Text = CompactLayout.Watts(power).Replace("W"," W");
+                }
+                gpuState.Text = sample.GpuState == GpuState.SleepingD3 ? "休眠" : sample.GpuState == GpuState.Active ? "活跃" : "不可用";
+                UpdateMeters();
+                Age(DateTime.UtcNow);
                 if (page == 2) DeviceStatus();
             }
             game.Text = target;
             game.ToolTip = target;
-            score.Text = f.Label + "  " + (f.Fps.HasValue ? f.Fps.ToString() : "—") +
-                "    1% Low  " + (f.Low1Pct.HasValue ? f.Low1Pct.ToString() : "—");
+            fpsLabel.Text = f.Label;
+            rate.Text = f.Fps.HasValue ? f.Fps.ToString() : "—";
+            low.Text = f.Low1Pct.HasValue ? f.Low1Pct.ToString() : "—";
             frameNote.Text = error ?? (reason == PresentMonBridge.Sleeping ? "独显 D3 · 帧采集已暂停" :
-                reason != null ? "帧数据不可用 · 详见设置与诊断" :
-                !active ? "仅统计前台有效时段" : f.Source == FpsSource.Submitted ? "FPS* 为提交帧率" : "显示帧率");
+                reason != null ? "帧数据不可用 · 详见设置" :
+                !active ? "仅统计前台有效时段" : f.Source == FpsSource.Submitted ? "FPS* 为提交帧率" : "PresentMon   ·   显示帧率");
             frameNote.ToolTip = error ?? reason ?? frameNote.Text;
             if (topOverlay.IsChecked != settings.OverlayEnabled || overlayBox.IsChecked != settings.OverlayEnabled)
+            {
+                bool was = syncing;
+                syncing = true;
                 topOverlay.IsChecked = overlayBox.IsChecked = settings.OverlayEnabled;
-        }
-
-        // No Show(), native handle, real capture, settings writes or desktop interaction.
-        internal void MeasureHidden()
-        {
-            var end = DateTime.UtcNow;
-            var time = new TimeRange(end.AddMinutes(-10),end);
-            var points = new HardwareSnapshot[1200];
-            var rates = new FpsBin[600];
-            for (int i = 0; i < points.Length; i++)
-            {
-                double level = Math.Sin(i / 80.0) + .3*Math.Cos(i / 11.0);
-                points[i] = new HardwareSnapshot { TimestampUtc = time.Start.AddMilliseconds(500*i), GpuState = GpuState.Active,
-                    CpuFanRpm = Reading.Fan(4600 + Math.Round(level*4)*100, SensorSource.AsusDsts),
-                    GpuFanRpm = Reading.Fan(4700 + Math.Round(level*3)*100, SensorSource.AsusDsts),
-                    CpuTempC = Reading.Temperature(74 + level*9, SensorSource.AsusDsts),
-                    GpuTempC = Reading.Temperature(68 + level*5, SensorSource.Nvml),
-                    CpuPowerW = Reading.CpuPower(18 + level*6, SensorSource.LibreHardwareMonitor),
-                    GpuPowerW = Reading.GpuPower(35 + level*7, 40) };
-                if (i % 2 == 0) rates[i/2] = new FpsBin { Start = points[i].TimestampUtc.Ticks,
-                    End = points[i].TimestampUtc.AddSeconds(1).Ticks, Count = (int)(118 - level*12) };
-            }
-            Update(points.Last(), "Example.exe", new FrameReadout { Fps = 118, Low1Pct = 84 }, true, null, null);
-            var marker = new HistoryEvent { TimestampUtc = end.AddMinutes(-3), Kind = EventKind.Foreground };
-            log.ItemsSource = new[] { new EventRow { Item = marker } };
-            chart.SetFrame(ChartFrame.Build(time,900,points,new[] { marker },rates));
-            chart.FocusTimestamp(marker.TimestampUtc);
-            foreach (int width in new[] { 1160, 640 })
-            for (int i = 0; i < pages.Length; i++)
-            {
-                Navigate(i);
-                Layout(width, width == 640 ? 830 : 676);
-                int height = width == 640 ? 950 : 762;
-                root.Measure(new Size(width,height));
-                root.Arrange(new Rect(0,0,width,height));
-                root.UpdateLayout();
-                if (pages[i].ActualWidth < 100 || (i == 0 && chart.ActualHeight < 300))
-                    throw new InvalidOperationException("Dashboard layout: " + i);
-                var bitmap = new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
-                bitmap.Render(root);
+                syncing = was;
             }
         }
 
         private void Tick(bool force = false)
         {
             if (closed || !IsVisible) return;
-            Age();
+            if (page == 1) CheckConflicts(force);
+            Age(DateTime.UtcNow);
             if (history == null || clearing) return;
             if (page == 0) LoadChart(force);
-            if (page == 1) LoadEvents(force);
         }
     }
 }

@@ -139,8 +139,8 @@ internal static class VerifyM2
         var store = new SettingsStore(path);
         var s = store.Load();
         Check(!s.OverlayEnabled && s.OverlayCorner == OverlayCorner.TopLeft && s.OverlayFontSize == 14 &&
-            s.TrayMode == TrayMode.FanRpm && s.CloseToTray && !s.AnonymizeCsvByDefault, "defaults");
-        s.OverlayEnabled = s.AnonymizeCsvByDefault = true;
+            s.TrayMode == TrayMode.FanRpm && s.CloseToTray, "defaults");
+        s.OverlayEnabled = true;
         s.OverlayCorner = OverlayCorner.BottomRight;
         s.OverlayFontSize = 100;
         s.CloseToTray = false;
@@ -149,7 +149,7 @@ internal static class VerifyM2
         store.Save(s);
         var p = new SettingsStore(path).Load();
         Check(p.OverlayEnabled && p.OverlayFontSize == 24 && p.OverlayCorner == OverlayCorner.BottomRight &&
-            p.AnonymizeCsvByDefault && !p.CloseToTray && p.TrayMode == TrayMode.CpuTemp && p.CompactAnchor.Edge == SnapEdge.Bottom &&
+            !p.CloseToTray && p.TrayMode == TrayMode.CpuTemp && p.CompactAnchor.Edge == SnapEdge.Bottom &&
             p.CompactAnchor.Left == -1000 && p.CompactAnchor.MonitorId == "test" && p.CompactAnchor.Offset == 33, "reload");
         p.OverlayFontSize = 2;
         store.Save(p);
@@ -174,12 +174,12 @@ internal static class VerifyM2
     private static void PowerCycle()
     {
         string folder = Path.Combine(root,"power");
-        DateTime from = DateTime.UtcNow.AddSeconds(-1);
+        int stops = 0;
         using (var sampled = new AutoResetEvent(false))
         using (var paused = new AutoResetEvent(false))
         {
             var sensors = new HardwareTelemetry(() => GpuState.Unavailable, null, s => sampled.Set());
-            var frames = new Source { Stopped = () => paused.Set() };
+            var frames = new Source { Stopped = () => { stops++; paused.Set(); } };
             using (var worker = new CaptureWorker(folder, sensors, frames))
             {
                 worker.Change(new GameSession("Game.exe", 24, Start), false, EventKind.Background);
@@ -189,12 +189,9 @@ internal static class VerifyM2
                 Check(paused.WaitOne(3000), "stop on sleep");
                 sampled.Reset();
                 worker.Change(null, false, EventKind.Wake);
-                Check(sampled.WaitOne(3000), "resume polls without a game");
+                Check(sampled.WaitOne(3000) && stops == 1, "resume polls without a game");
             }
         }
-        using (var store = new HistoryStore(folder))
-            Check(store.Events(from,DateTime.UtcNow.AddSeconds(1)).Select(e => e.Kind)
-                .SequenceEqual(new[] { EventKind.Sleep, EventKind.Wake }), "sleep/wake log");
     }
 
     private static void A18()

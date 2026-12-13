@@ -11,12 +11,11 @@ namespace FanClock
     internal sealed class ChartCanvas : FrameworkElement
     {
         private readonly DrawingVisual traces = new DrawingVisual(), cursor = new DrawingVisual();
-        private static readonly Brush Green = CompactWindow.Paint("#9FE870"), Blue = CompactWindow.Paint("#7CD4FD"),
-            Dim = CompactWindow.Paint("#92AFA6"), Gold = CompactWindow.Paint("#FFCF86"), GridInk = CompactWindow.Paint("#132621"),
-            Band = CompactWindow.Paint("#236EE7BD"), Expired = CompactWindow.Paint("#80627573");
+        private static readonly SolidColorBrush Green = UiTheme.Green, Blue = UiTheme.Blue, Dim = UiTheme.Dim, Gold = UiTheme.Gold,
+            Band = UiTheme.Paint("#1EC8FA8E"), Expired = UiTheme.Paint("#80627573");
         private static readonly Typeface Face = new Typeface("Segoe UI, Microsoft YaHei UI");
         private static readonly string[] Titles = { "温度  °C", "转速  RPM", "功耗  W", "帧率  FPS" };
-        private const double Left = 42, Top = 24;
+        private const double Left = 131, Top = 28;
         private ChartFrame data;
         private bool forceFps, dragging;
         private double down;
@@ -52,11 +51,15 @@ namespace FanClock
             Redraw();
         }
         internal void ShowFrames(bool show) { forceFps = show; Redraw(); }
+        internal void Select(TimeRange band)
+        {
+            Selection = band;
+            Changed();
+        }
         internal void ClearSelection()
         {
             keyboardStart = null;
-            Selection = new TimeRange();
-            Changed();
+            Select(new TimeRange());
         }
         internal void Live() { frozen = hover = keyboardStart = null; DrawCursor(); }
         internal void FocusTimestamp(DateTime utc)
@@ -89,14 +92,6 @@ namespace FanClock
                         Label(dc, data.Axis.At(f).ToLocalTime().ToString("HH:mm:ss"), Left + f * PlotWidth,
                             ActualHeight - 20, Dim, 11, i == ticks ? 1 : i == 0 ? 0 : .5);
                     }
-                    int last = -1;
-                    foreach (var marker in data.Events)
-                    {
-                        int x = (int)X(marker.TimestampUtc);
-                        if (x == last) continue;
-                        last = x;
-                        dc.DrawEllipse(marker.Kind == EventKind.Anomaly ? Gold : Dim, null, new Point(x, Top - 5), 2, 2);
-                    }
                 }
             }
             DrawCursor();
@@ -104,9 +99,9 @@ namespace FanClock
 
         private void Track(DrawingContext dc, int track)
         {
-            double y = Top + track * TrackHeight, upper = y + 23, lower = y + TrackHeight - 7;
+            double y = Top + track * TrackHeight, upper = y + 8, lower = y + TrackHeight - 11;
             int first = track * 2, count = track == 3 ? 1 : 2;
-            double min = 0, max = 1;
+            double min = double.MaxValue, max = double.MinValue;
             bool empty = true;
             for (int i = first; i < first + count; i++)
                 foreach (var col in data.Lines[i])
@@ -115,20 +110,23 @@ namespace FanClock
                     min = Math.Min(min, col.Min);
                     max = Math.Max(max, col.Max);
                 }
-            double unit = track == 1 ? 1000 : max > 200 ? 50 : 10;
-            max = Math.Ceiling(max / unit) * unit;
-            min = Math.Floor(min / unit) * unit;
-            Label(dc, Titles[track], 4, y, Brushes.White, 12);
-            var grid = new Pen(GridInk, 1);
+            if (empty) { min = 0; max = 1; }
+            double unit = track == 1 ? 500 : max - min > 100 ? 25 : 5;
+            max = Math.Ceiling((max + unit*.25) / unit) * unit;
+            min = Math.Floor((min - unit*.25) / unit) * unit;
+            if (min < 0 && track != 0) min = 0;
+            Label(dc, Titles[track], 2, y + TrackHeight/2 - 31, UiTheme.Ink, 13);
+            var grid = new Pen(UiTheme.GridInk, 1) { DashStyle = DashStyles.Dash };
             for (int i = 0; i <= 2; i++)
             {
                 double row = Math.Round(upper + (lower - upper) * i / 2) + .5;
                 dc.DrawLine(grid, new Point(Left, row), new Point(Left + PlotWidth, row));
-                if (!empty) Label(dc, (max - (max - min) * i / 2).ToString("0"), Left - 8, row - 8, Dim, 10, 1);
+                if (!empty) Label(dc, (max - (max - min) * i / 2).ToString("0.#"), Left - 8, row - 8, Dim, 10, 1);
             }
-            for (int i = 0; i <= 4; i++)
+            int ticks = Math.Max(2, (int)(PlotWidth / 104));
+            for (int i = 0; i <= ticks; i++)
             {
-                double x = Math.Round(Left + i * PlotWidth / 4) + .5;
+                double x = Math.Round(Left + i * PlotWidth / ticks) + .5;
                 dc.DrawLine(grid, new Point(x, upper), new Point(x, lower));
             }
             double expired = track == 3 ? Math.Max(0, X(data.Axis.End.AddHours(-6)) - Left) : 0;
@@ -145,11 +143,19 @@ namespace FanClock
                 var path = new StreamGeometry();
                 using (var ctx = path.Open())
                 {
+                    double last = -1;
                     foreach (var col in data.Lines[i])
                     {
                         double x = Left + (col.Pixel + .5) / data.Pixels * PlotWidth;
                         var p = new Point(x, scale(col.First));
-                        if (col.Break) ctx.BeginFigure(p, false, false); else ctx.LineTo(p, true, false);
+                        // Close each fill to the baseline without stroking through gaps.
+                        if (col.Break)
+                        {
+                            if (last >= 0) ctx.LineTo(new Point(last,lower),false,false);
+                            ctx.BeginFigure(new Point(x,lower),true,false);
+                        }
+                        ctx.LineTo(p,!col.Break,false);
+                        last = x;
                         if (col.Max != col.Min)
                         {
                             ctx.LineTo(new Point(x, scale(col.Max)), true, false);
@@ -158,11 +164,13 @@ namespace FanClock
                         }
                         else if (col.Break) ctx.LineTo(new Point(x + 1, p.Y), true, false);
                     }
+                    if (last >= 0) ctx.LineTo(new Point(last,lower),false,false);
                 }
                 path.Freeze();
-                var pen = new Pen(track == 3 ? Gold : i % 2 == 0 ? Green : Blue, 1.55) { LineJoin = PenLineJoin.Round };
+                var ink = track == 3 ? Gold : i % 2 == 0 ? Green : Blue;
+                var pen = new Pen(ink, 2) { LineJoin = PenLineJoin.Round };
                 if (i % 2 == 1) pen.DashStyle = DashStyles.Dash;
-                dc.DrawGeometry(null, pen, path);
+                dc.DrawGeometry(UiTheme.Fade(ink,(byte)(i % 2 == 0 ? 46 : 36)),pen,path);
             }
         }
 
@@ -187,25 +195,32 @@ namespace FanClock
                         dc.DrawRectangle(Band, null, new Rect(a, Top, b-a, bottom-Top));
                         foreach (var x in new[] { a, b })
                         {
-                            dc.DrawLine(new Pen(Green, 1), new Point(x, Top), new Point(x, bottom));
-                            dc.DrawRoundedRectangle(Green, null, new Rect(x-3, bottom/2, 6, 22), 3, 3);
+                            double u = Math.Round(x) + .5, v = (bottom+Top)/2;
+                            dc.DrawLine(new Pen(Green,1),new Point(u,Top),new Point(u,bottom));
+                            dc.DrawRoundedRectangle(Green,null,new Rect(u-3.5,v-12,7,24),3,3);
+                            dc.DrawLine(new Pen(UiTheme.Forest,1),new Point(u,v-5),new Point(u,v+5));
                         }
                     }
                 }
                 DateTime t = frozen ?? hover ?? data.Axis.End;
                 if (t < data.Axis.Start || t > data.Axis.End) t = data.Axis.End;
                 string state = frozen.HasValue ? "已冻结" : hover.HasValue ? "光标" : "实时";
-                Label(dc, state + "   " + t.ToLocalTime().ToString("MM-dd  HH:mm:ss.fff"), 4, 0, frozen.HasValue ? Gold : Dim);
-                if (frozen.HasValue || hover.HasValue)
-                    dc.DrawLine(new Pen(Brushes.White, 1), new Point(X(t), Top), new Point(X(t), bottom));
+                bool pointed = frozen.HasValue || hover.HasValue;
+                double position = Math.Round(X(t)) + .5;
+                double center = Math.Max(Left+84, Math.Min(ActualWidth-96,position));
+                var ink = frozen.HasValue ? Gold : UiTheme.Ink;
+                if (pointed)
+                    dc.DrawLine(new Pen(UiTheme.Ink,1),new Point(position,Top),new Point(position,bottom));
+                dc.DrawRoundedRectangle(UiTheme.Well,new Pen(UiTheme.Rim,1),new Rect(center-86,1,172,23),11,11);
+                Label(dc, state + "   " + t.ToLocalTime().ToString("MM-dd  HH:mm:ss.fff"),center,5,ink,11,.5);
                 var s = data.SampleAt(t);
                 for (int i = 0; i < 3; i++)
                 {
-                    double y = Top + i * TrackHeight;
-                    Label(dc, "CPU  " + Value(s, i*2), 110, y, Green, 12);
-                    Label(dc, "GPU  " + Value(s, i*2+1), 216, y, Blue, 12);
+                    double y = Top + (i+.5) * TrackHeight - 9;
+                    Label(dc, "CPU   " + Value(s,i*2), 2, y, Green, 12);
+                    Label(dc, "GPU   " + Value(s,i*2+1), 2, y+17, Blue, 12);
                 }
-                if (Tracks == 4) Label(dc, data.FpsAt(t == data.Axis.End ? t.AddTicks(-1) : t), 110, Top + 3 * TrackHeight, Gold, 12);
+                if (Tracks == 4) Label(dc, data.FpsAt(t == data.Axis.End ? t.AddTicks(-1) : t), 2, Top + 3.5 * TrackHeight - 7, Gold, 13);
             }
         }
 
@@ -232,8 +247,7 @@ namespace FanClock
             {
                 if (!dragging && Math.Abs(x - Left - down) < 4) return;
                 dragging = true;
-                Selection = TimeRange.Drag(data.Axis, PlotWidth, down, x - Left, prior);
-                Changed();
+                Select(TimeRange.Drag(data.Axis, PlotWidth, down, x - Left, prior));
             }
             else
             {
@@ -271,8 +285,7 @@ namespace FanClock
                 {
                     DateTime a = keyboardStart ?? start, b = frozen.Value;
                     keyboardStart = a;
-                    Selection = a < b ? new TimeRange(a,b) : new TimeRange(b,a);
-                    Changed();
+                    Select(a < b ? new TimeRange(a,b) : new TimeRange(b,a));
                 }
                 else keyboardStart = null;
             }

@@ -144,9 +144,14 @@ namespace FanClock
 
         internal static double? SlowMeanMs(long[] gaps, int count)
         {
+            return SlowMeanMs(gaps, count, count);
+        }
+
+        internal static double? SlowMeanMs(long[] gaps, int count, int retained)
+        {
             if (count < 100) return null;
             int k = 1 + (count - 1) / 100;
-            QuickSelect(gaps, 0, count, k - 1, 5L * count);
+            QuickSelect(gaps, 0, retained, k - 1, 5L * retained);
             long total = 0;
             for (int i = 0; i < k; i++) total += gaps[i];
             return total / (double)k / TimeSpan.TicksPerMillisecond;
@@ -154,7 +159,7 @@ namespace FanClock
 
         // Descending, three-way partition. Bound the fast path's total work; on bad pivots
         // use median-of-medians (groups of five) to retain a linear worst-case bound.
-        private static long QuickSelect(long[] a, int lo, int hi, int rank, long budget)
+        internal static long QuickSelect(long[] a, int lo, int hi, int rank, long budget)
         {
             while (hi - lo > 1)
             {
@@ -205,7 +210,12 @@ namespace FanClock
             foreach (var group in blocks.GroupBy(b => new { b.Session, b.Source }))
             {
                 int count = group.Sum(b => b.Offsets.Length);
-                var gaps = new long[count];
+                // Complete intervals never outnumber frames. Keep a conservative
+                // top 1% in batches instead of allocating 40 MB for 5M gaps.
+                int keep = (count + 99) / 100;
+                var gaps = new long[Math.Min(count, 4 * keep + HistoryStore.Capacity)];
+                long threshold = -1;
+                int retained = 0;
                 long valid = 0, previous = -1, end = -1;
                 Guid segment = Guid.Empty;
                 int n = 0;
@@ -217,18 +227,28 @@ namespace FanClock
                     segment = b.Segment;
                     end = b.End;
                     uint[] offsets = b.Offsets;
+                    if (retained + offsets.Length > gaps.Length)
+                    {
+                        threshold = FrameMetrics.QuickSelect(gaps, 0, retained, keep - 1, 5L * retained);
+                        retained = keep;
+                    }
                     long origin = b.Origin;
                     for (int i = 0; i < offsets.Length; i++)
                     {
                         long t = origin + offsets[i];
-                        if (previous >= 0) gaps[n++] = t - previous;
+                        if (previous >= 0)
+                        {
+                            long gap = t - previous;
+                            n++;
+                            if (gap > threshold) gaps[retained++] = gap;
+                        }
                         previous = t;
                     }
                 }
                 double seconds = valid / (double)TimeSpan.TicksPerSecond;
                 result.Add(new Selection { Session = group.Key.Session, Source = group.Key.Source,
                     FrameCount = count, IntervalCount = n, ValidSeconds = seconds, AverageFps = count / seconds,
-                    SlowMeanMs = FrameMetrics.SlowMeanMs(gaps, n) });
+                    SlowMeanMs = FrameMetrics.SlowMeanMs(gaps, n, retained) });
             }
             return result;
         }
