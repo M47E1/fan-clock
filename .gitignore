@@ -1,0 +1,14 @@
+/bin/
+/obj/
+/.vs/
+/history/
+/exports/
+*.exe
+*.dll
+*.pdb
+*.sys
+*.bin
+*.nupkg
+*.user
+*.bin.trim
+*.csv
