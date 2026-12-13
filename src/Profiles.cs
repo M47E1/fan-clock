@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Threading.Tasks;
 
@@ -17,6 +18,13 @@ namespace FanClock
             p.Cpu = (int[])Cpu.Clone();
             p.Gpu = (int[])Gpu.Clone();
             return p;
+        }
+        internal string Wall { get { return UseCustomPower ? Pl1 + "·" + Pl2 + "W" : "跟随原厂"; } }
+        internal bool SameAs(ProfileConfig other)
+        {
+            return BaseMode == other.BaseMode && UseCustomFans == other.UseCustomFans && UseCustomPower == other.UseCustomPower &&
+                Pl1 == other.Pl1 && Pl2 == other.Pl2 && GpuBoostW == other.GpuBoostW &&
+                Cpu.SequenceEqual(other.Cpu) && Gpu.SequenceEqual(other.Gpu);
         }
         internal bool Valid(int max)
         {
@@ -61,7 +69,10 @@ namespace FanClock
         private readonly IHardwareControl device;
         private readonly Settings settings;
         private readonly ProfileDraft[] drafts = new ProfileDraft[4];
+        // Last accepted request, never a reference to editable or persisted arrays.
+        private ProfileConfig applied;
         internal int RunningProfileIndex { get; private set; }
+        internal bool Partial { get; private set; }
         internal int EditingIndex = 2;
         internal int StartupDefaultIndex
         {
@@ -100,6 +111,13 @@ namespace FanClock
                 drafts[i] = new ProfileDraft(p);
             }
         }
+        internal bool Dirty(int index) { return !drafts[index].Config.SameAs(settings.Profiles[index]); }
+        internal bool RunningUnsaved { get { return applied != null && !applied.SameAs(settings.Profiles[RunningProfileIndex]); } }
+        internal bool CanRetrySave { get { return EditingIndex == RunningProfileIndex && RunningUnsaved && applied.SameAs(Draft.Config); } }
+        // Read-only browsing may move the selector, but not an unsaved device limit.
+        internal int SelectorIndex { get { return Enabled && applied != null ? RunningProfileIndex : EditingIndex; } }
+        internal int DisplayIndex { get { return RunningUnsaved ? RunningProfileIndex : SelectorIndex; } }
+        internal ProfileConfig DisplayProfile { get { return DisplayIndex == RunningProfileIndex ? applied : settings.Profiles[DisplayIndex]; } }
         internal void Discard() { drafts[EditingIndex] = new ProfileDraft(Saved); }
         internal void SaveInactive()
         {
@@ -107,8 +125,20 @@ namespace FanClock
                 throw new InvalidOperationException("请检查编辑档及功耗范围");
             settings.Profiles[EditingIndex] = Draft.Config.Copy();
         }
+        // Only roll back the local settings on failure. The device has already accepted applied.
+        internal void PersistRunning(Func<bool> persist)
+        {
+            int index = RunningProfileIndex;
+            if (index < 0 || index != EditingIndex) throw new InvalidOperationException("当前档已变化");
+            var previous = settings.Profiles[index];
+            bool saved = false;
+            settings.Profiles[index] = applied.Copy();
+            try { saved = persist == null || persist(); }
+            finally { if (!saved) settings.Profiles[index] = previous; }
+        }
+
         // Snapshot on the dispatcher. Only the ACPI transaction runs on the pool.
-        internal async Task<string> Apply(int index, bool commit)
+        internal async Task<string> Apply(int index, bool commit, Func<bool> persist = null)
         {
             if (!Enabled || index < 0 || index >= 4) return "只读监测";
             if (commit && (index != EditingIndex || index != RunningProfileIndex)) return "当前档已变化";
@@ -118,9 +148,11 @@ namespace FanClock
             if (result.Success)
             {
                 RunningProfileIndex = index;
-                if (commit) settings.Profiles[index] = p;
+                applied = p.Copy();
+                Partial = result.Message.Contains("跳过");
+                if (commit) PersistRunning(persist);
             }
-            else RunningProfileIndex = -1;
+            else { RunningProfileIndex = -1; applied = null; Partial = false; }
             return result.Message;
         }
     }

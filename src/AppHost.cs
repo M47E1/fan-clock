@@ -33,6 +33,7 @@ namespace FanClock
         private readonly CompactWindow compact;
         private readonly TrayController tray;
         private readonly MainWindow main;
+        private readonly Profiles profiles;
         private readonly MenuItem toggle = new MenuItem { Header = "覆盖游戏", IsCheckable = true };
         private readonly MenuItem targets = new MenuItem { Header = "锁定游戏进程" };
         private DesktopMode desktop = DesktopMode.Main;
@@ -65,13 +66,15 @@ namespace FanClock
         private AppHost()
         {
             settings = store.Load();
-            var profiles = new Profiles(settings, new AsusControl());
+            profiles = new Profiles(settings, new AsusControl());
             tracker = new ForegroundTracker();
             main = new MainWindow(settings, Toggle, TrySave, () => Switch(DesktopMode.Compact), ShowTargets,
                 () => Switch(DesktopMode.Tray), worker, overlay, profiles);
             compact = new CompactWindow(settings);
             compact.Moved += delegate { compact.Locate(true); Save(); };
             compact.OpenMain += Main;
+            compact.NextProfile += () => main.SwitchProfile((profiles.SelectorIndex + 1) % 4);
+            main.ProfileChanged += Update;
             compact.ContextMenu = Menu();
             compact.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
                 if (!quitting) { e.Cancel = true; Switch(DesktopMode.Tray); }
@@ -178,15 +181,12 @@ namespace FanClock
             var sample = live.Sample;
             var fps = live.Fps;
             string error = live.Error;
-            string[] lines = CompactLayout.Lines(sample, fps, hasGame);
-            compact.Data(lines, CompactLayout.Detail(sample, fps, error ?? tracker.Status ??
-                (active == null ? (hasGame ? "游戏已切出" : "无游戏") : reason ?? (!fps.Fps.HasValue ? "等待帧数据" : null))));
             compact.Locate();
             var client = active == null ? System.Drawing.Rectangle.Empty : tracker.Client;
             var view = OverlayCoordinator.Decide(desktop, settings.OverlayEnabled, hasGame, client, compact.Box, error == null);
             if (view.ShowOverlay)
             {
-                if (!overlay.Render(tracker.Foreground, client, settings, lines))
+                if (!overlay.Render(tracker.Foreground, client, settings, CompactLayout.Lines(sample,fps,true)))
                 {
                     view = OverlayCoordinator.Decide(desktop, settings.OverlayEnabled, hasGame, client, compact.Box, false);
                     if (overlay.LastError != null && reported != overlay.LastError)
@@ -197,8 +197,12 @@ namespace FanClock
                 }
             }
             else { overlay.Hide(); reported = null; }
+            if (view.ShowCompact)
+                compact.Data(sample,profiles,CompactLayout.Detail(sample,fps,error ?? tracker.Status ??
+                    (active == null ? (hasGame ? "游戏已切出" : "无游戏") : reason ?? (!fps.Fps.HasValue ? "等待帧数据" : null))),main.Applying);
             compact.Present(view.ShowCompact);
             toggle.IsChecked = settings.OverlayEnabled;
+            if (desktop != DesktopMode.Main) return;
             string name = !hasGame ? "等待前台游戏" : (tracker.Manual ? "锁定  " : "") + tracker.Target.ProcessName +
                 (active == null ? "  ·  已切出" : "");
             main.Update(sample, name, fps, active != null, reason, error ?? tracker.Status);

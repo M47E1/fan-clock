@@ -150,12 +150,56 @@ internal static class VerifyM3
         using (var zip = ZipFile.OpenRead(Path.Combine(Bin,"release","FanClock-source.zip")))
         {
             foreach (var name in new[] { "LICENSE","AGENTS.md","Build.ps1","README.md","CONTRIBUTING.md","THIRD-PARTY-NOTICES.md",
+                "src/PawnIoRapl.cs","src/SystemTelemetry.cs","src/Cockpit.cs","src/Meters.cs",
                 "src/app.manifest","src/ChartCanvas.cs","src/MainWindow.cs","src/PresentStream.cs",
                 "tests/VerifyM3.cs","tests/VerifyControl.cs","src/AsusControl.cs","tests/VerifyReview.cs","docs/PRD-FanClock.md" })
                 Check(zip.GetEntry(name) != null, "missing " + name);
             Check(zip.Entries.All(e => !e.FullName.StartsWith("bin/") && !e.FullName.StartsWith(".git/") &&
                 !e.FullName.Contains("..") && !new[] { ".exe", ".dll", ".bin", ".csv", ".tmp", ".zip" }.Contains(Path.GetExtension(e.Name))), "clean source");
             Check(zip.GetEntry("src/CsvExporter.cs") == null, "no legacy exporter");
+        }
+    }
+
+    private static void LiveFields()
+    {
+        string folder = Path.Combine(root,"rapl");
+        var s = Preview.Sample();
+        s.TimestampUtc = Start;
+        using (var store = new HistoryStore(folder,() => Start.AddSeconds(2))) store.Append(s);
+        Check(new FileInfo(Directory.GetFiles(folder,"fc1-h-*.bin").Single()).Length == 600*77,"unchanged hardware slot size");
+        using (var store = new HistoryStore(folder,() => Start.AddSeconds(2)))
+        {
+            var read = store.Hardware(Start,Start.AddSeconds(1)).Single();
+            Check(read.CpuPowerW.Source == SensorSource.PawnIo && read.CpuPowerW.Value == 18.4 &&
+                !read.CpuLoad.HasValue && !read.CpuMHz.HasValue && !read.BatteryPercent.HasValue && !read.OnAc.HasValue &&
+                (byte)SensorSource.Pci == 4 && (byte)SensorSource.LibreHardwareMonitor == 3, "new source only, no live fields serialized");
+        }
+    }
+
+    private static void OrderedChunks()
+    {
+        DateTime end = Start.AddHours(1);
+        string folder = Path.Combine(root,"ordered");
+        using (var store = new HistoryStore(folder,() => end))
+        {
+            var game = Game();
+            for (int segment = 0; segment < 2; segment++)
+            {
+                DateTime first = Start.AddMinutes(30*segment);
+                store.BeginSegment(game,FpsSource.Displayed,first);
+                for (int i = 0; i < 1800; i++) store.AddFrame(first.AddSeconds(i));
+                store.EndSegment(first.AddMinutes(30));
+            }
+        }
+        using (var store = new HistoryStore(folder,() => end))
+        {
+            DateTime from, to;
+            var blocks = store.Frames(Start.AddSeconds(10),end.AddSeconds(-10),out from,out to);
+            Check(blocks.Count == 12 && blocks.Select((b,i) => b.Origin == Start.AddMinutes(5*i).Ticks).All(x => x),
+                "parallel reads preserve chronological order");
+            var row = Selection.Compute(blocks).Single();
+            Check(row.FrameCount == 3580 && row.IntervalCount == 3578 && row.ValidSeconds == 3580 &&
+                row.AverageFps == 1 && row.Low1Pct == 1, "clipped edges and no cross-segment interval");
         }
     }
 
@@ -167,7 +211,7 @@ internal static class VerifyM3
         Directory.CreateDirectory(root);
         try
         {
-            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,ClearHistory })
+            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,ClearHistory,LiveFields,OrderedChunks })
             {
                 test();
                 Console.WriteLine("PASS " + test.Method.Name);

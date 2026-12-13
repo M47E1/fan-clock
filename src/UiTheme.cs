@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace FanClock
 {
@@ -42,6 +43,33 @@ namespace FanClock
             return new LinearGradientBrush(top, bottom, 90);
         }
 
+        internal static DoubleAnimation Ease(double from, double to, int ms)
+        {
+            var animation = new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(ms)) {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
+            };
+            Timeline.SetDesiredFrameRate(animation,30);
+            return animation;
+        }
+
+        internal static Button Arrows(bool expand, Action click)
+        {
+            var b = MainWindow.Btn("",click,!expand);
+            b.Width = b.Height = 32;
+            b.Padding = new Thickness(0);
+            if (expand) { b.Foreground = Green; b.Background = Active; }
+            b.Content = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse(expand
+                    ? "M8,8 L2,2 M2,8 V2 H8 M12,12 L18,18 M12,18 H18 V12"
+                    : "M2,2 L8,8 M2,8 H8 V2 M18,18 L12,12 M12,18 V12 H18"),
+                Width = 20, Height = 20, Stroke = b.Foreground, StrokeThickness = 1.85,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
+            };
+            b.ToolTip = expand ? "回到主窗口" : "切换到桌面小窗";
+            AutomationProperties.SetName(b,expand ? "回到主窗口" : "小窗化");
+            return b;
+        }
+
         internal static Border Fan(bool inverse)
         {
             var glyph = new Canvas { Width = 24, Height = 24 };
@@ -50,7 +78,7 @@ namespace FanClock
             for (int i = 0; i < 3; i++)
                 glyph.Children.Add(new System.Windows.Shapes.Path { Fill = ink, Data = blade, RenderTransform = new RotateTransform(i*120,12,12) });
             glyph.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = ink, Margin = new Thickness(9.5,9.5,0,0) });
-            return new Border { Background = inverse ? Forest : Green, Child = glyph, Width = 28, Height = 28,
+            return new Border { Background = inverse ? Forest : Green, Child = glyph, Width = 32, Height = 32,
                 CornerRadius = new CornerRadius(9), Margin = new Thickness(0,0,10,0) };
         }
 
@@ -59,7 +87,7 @@ namespace FanClock
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
  <ControlTemplate x:Key='Button' TargetType='Button'>
-  <Border x:Name='face' Background='{TemplateBinding Background}' BorderBrush='Transparent' BorderThickness='1'
+  <Border x:Name='face' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1'
           CornerRadius='9' Padding='{TemplateBinding Padding}'>
    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
   </Border>
@@ -164,25 +192,25 @@ namespace FanClock
         private static readonly Brush Base = UiTheme.Base, Surface = UiTheme.Surface, Rim = UiTheme.Rim,
             Dim = UiTheme.Dim, Green = UiTheme.Green, Blue = UiTheme.Blue, Ink = UiTheme.Ink, Gold = UiTheme.Gold;
 
-        private static TextBlock Text(string text, double size, Brush color, bool bold = false)
+        internal static TextBlock Text(string text, double size, Brush color, bool bold = false)
         {
             return new TextBlock { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap,
                 FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
         }
 
-        private static Button Btn(string label, Action run, bool accent = false)
+        internal static Button Btn(string label, Action run, bool accent = false)
         {
             var b = new Button { Content = label, FontSize = 12, Padding = new Thickness(12,4,12,4), MinHeight = 30,
                 FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
                 Template = (ControlTemplate)UiTheme.Skins["Button"], Cursor = Cursors.Hand,
-                Background = accent ? Green : Rim, Foreground = accent ? UiTheme.Forest : Ink };
+                BorderBrush = Brushes.Transparent, Background = accent ? Green : Rim, Foreground = accent ? UiTheme.Forest : Ink };
             b.Click += delegate { run(); };
             return b;
         }
 
         private static CheckBox Check(string text)
         {
-            return new CheckBox { Content = text, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center,
+            return new CheckBox { Content = text, FontSize = 12, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center,
                 Template = (ControlTemplate)UiTheme.Skins["Switch"], Cursor = Cursors.Hand };
         }
 
@@ -259,7 +287,7 @@ namespace FanClock
         private static Border Card(UIElement content)
         {
             return new Border { Background = Surface, BorderBrush = Rim, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(16), Margin = new Thickness(6), Padding = new Thickness(20,16,20,16), Child = content };
+                CornerRadius = new CornerRadius(16), Margin = new Thickness(6), Padding = new Thickness(15,15,15,15), Child = content };
         }
         private static void Place(Grid panel, UIElement child, int row, int column)
         {
@@ -267,7 +295,7 @@ namespace FanClock
             Grid.SetColumn(child, column);
             panel.Children.Add(child);
         }
-        private static DockPanel Pair(UIElement left, UIElement right)
+        internal static DockPanel Pair(UIElement left, UIElement right)
         {
             var pair = new DockPanel();
             DockPanel.SetDock(right, Dock.Right);
@@ -275,7 +303,7 @@ namespace FanClock
             pair.Children.Add(left);
             return pair;
         }
-        private static Border Pill(UIElement content, Brush fill)
+        internal static Border Pill(UIElement content, Brush fill)
         {
             return new Border { Child = content, CornerRadius = new CornerRadius(12), Background = fill,
                 Padding = new Thickness(10,4,10,4), VerticalAlignment = VerticalAlignment.Center };

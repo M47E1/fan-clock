@@ -20,6 +20,7 @@ namespace FanClock
         private int range, version;
         private bool loading, clearing;
         private Button clearSelection;
+        private FrameworkElement historyTitle;
 
         private FrameworkElement HistoryPanel()
         {
@@ -35,12 +36,14 @@ namespace FanClock
             Highlight(windows,range);
             DockPanel.SetDock(fpsTrack,Dock.Right);
             toolbar.Children.Add(fpsTrack);
-            var title = Heading("历史曲线","M1,11 H5 L8,3 L12,17 L15,8 L17,11 H19",Green);
+            var title = historyTitle = Heading("历史曲线","M1,11 H5 L8,3 L12,17 L15,8 L17,11 H19",Green);
             title.Margin = new Thickness(0,0,18,0);
             toolbar.Children.Add(title);
             var rail = Rail(windows);
             rail.HorizontalAlignment = HorizontalAlignment.Left;
             toolbar.Children.Add(rail);
+            fpsTrack.IsChecked = true;
+            chart.ShowFrames(true);
             fpsTrack.ToolTip = "有帧历史时自动显示；勾选后即使没有帧也保留轨道";
             BindToggle(fpsTrack, delegate { chart.ShowFrames(fpsTrack.IsChecked == true); });
             DockPanel.SetDock(toolbar, Dock.Top);
@@ -64,7 +67,9 @@ namespace FanClock
             chart.Released += delegate { Tick(true); };
             box.Children.Add(chart);
             SelectionChanged();
-            return Card(box);
+            var card = Card(box);
+            card.Margin = new Thickness(16,14,16,14);
+            return card;
         }
 
         private void SetRange(int index)

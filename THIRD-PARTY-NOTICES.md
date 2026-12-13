@@ -1,9 +1,10 @@
-# Third-party notices
+# FanClock v2.0 — third-party notices
 
 The core build includes no third-party binaries, drivers or NuGet packages.
 The FanClock MIT license does not relicense external components.
 
 - [Intel PresentMon](https://github.com/GameTechDev/PresentMon) — MIT, Copyright (C) 2017–2024 Intel Corporation. Uses the separately installed service and its matching API2 runtime via dynamic C entry points. See the [upstream license](https://github.com/GameTechDev/PresentMon/blob/main/LICENSE.txt).
-- [PawnIO](https://github.com/namazso/PawnIO) — driver source: GPL-2.0-or-later with upstream exception for independent device IOCTL clients. Use only a separate [official installer](https://pawnio.eu/), under its own terms. No linking, redistribution or Pawn module loading. M1 only probes the device handle, without sending an IOCTL to PawnIO.
+- [PawnIO](https://github.com/namazso/PawnIO) is optional and external. Driver source: GPL-2.0-or-later with upstream exception; PawnIOLib source: LGPL-2.1-or-later. [Official signed binaries](https://pawnio.eu/) have their own terms. FanClock resolves four functions from a separately supplied x64 PawnIOLib.dll at runtime, with no static linking or redistribution. See [upstream integration and licensing notes](https://github.com/namazso/PawnIO.Modules/wiki/Using-PawnIO-Modules).
+- [IntelMSR.bin](https://github.com/namazso/PawnIO.Modules/releases) — external signed [PawnIO.Modules IntelMSR](https://github.com/namazso/PawnIO.Modules/blob/master/IntelMSR.p), namazso and contributors, [LGPL-2.1-or-later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). No module, module source or driver is included in the executable or either archive. FanClock verifies the user-supplied file with the [public verification key](https://github.com/namazso/PawnIO/blob/master/PawnIO/src/vm.cpp) and checks the signed payload against a pinned SHA-256 digest before loading the Authenticode-verified DLL. The client only requests Intel RAPL reads (0x606, 0x611). See README for search locations and fallback.
 - [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) — optional, MPL-2.0; see upstream notices for component exceptions. Only local assembly metadata and an already running monitor's published CPU sensors are used. No driver initialization.
 - NVIDIA NVML is supplied by the NVIDIA driver under its own terms. ASUS ATKACPI is a system device interface. Neither is bundled. [G-Helper](https://github.com/seerge/g-helper) is a separate application, not a linked dependency.

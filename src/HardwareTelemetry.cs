@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 namespace FanClock
 {
     public enum GpuState : byte { Unavailable, Active, SleepingD3 }
-    public enum SensorSource : byte { None, AsusDsts, Nvml, LibreHardwareMonitor, Pci }
+    public enum SensorSource : byte { None, AsusDsts, Nvml, LibreHardwareMonitor, Pci, PawnIo }
     public enum SampleQuality : byte { Missing, Valid, Anomaly, Sleeping }
 
     public struct Reading
@@ -55,6 +55,11 @@ namespace FanClock
         public GpuState GpuState;
         public Reading CpuTempC, CpuPowerW, CpuFanRpm, GpuTempC, GpuPowerW, GpuFanRpm;
 
+        // Live only: the six serialized readings and their order stay unchanged.
+        internal double? CpuLoad, CpuMHz, BatteryW;
+        internal int? BatteryPercent;
+        internal bool? OnAc;
+
         public Reading[] Metrics()
         {
             return new[] { CpuTempC, CpuPowerW, CpuFanRpm, GpuTempC, GpuPowerW, GpuFanRpm };
@@ -81,8 +86,11 @@ namespace FanClock
         public string Status;
     }
 
-    public sealed class HardwareTelemetry : ISensorProvider
+    public sealed class HardwareTelemetry : ISensorProvider, IDisposable
     {
+        private readonly SystemTelemetry system = new SystemTelemetry();
+        internal readonly PawnIoRapl Rapl = new PawnIoRapl();
+        public void Dispose() { Rapl.Dispose(); }
         private readonly Func<GpuState> pci;
         private readonly Func<GpuSample> nvml;
         private readonly Action<HardwareSnapshot> board;
@@ -137,12 +145,6 @@ namespace FanClock
             return CreateFile(path, 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         }
 
-        public static string ProbePawnIO()
-        {
-            using (var h = OpenRead(@"\\.\PawnIO"))
-                return h.IsInvalid ? "unavailable, Win32=" + Marshal.GetLastWin32Error() : "read handle available";
-        }
-
         private enum AsusId : uint { CpuTemp = 0x120094, CpuFan = 0x110013, GpuFan = 0x110014 }
         private static double? Dsts(SafeFileHandle h, AsusId id)
         {
@@ -163,7 +165,10 @@ namespace FanClock
                 s.CpuFanRpm = Reading.Fan(100 * Dsts(h, AsusId.CpuFan), SensorSource.AsusDsts);
                 s.GpuFanRpm = Reading.Fan(100 * Dsts(h, AsusId.GpuFan), SensorSource.AsusDsts);
             }
-            LibreCpu.ReadPublished(s);
+            system.Read(s);
+            double? watts = Rapl.Read();
+            if (!watts.HasValue || s.CpuTempC.Quality == SampleQuality.Missing) LibreCpu.ReadPublished(s);
+            if (watts.HasValue) s.CpuPowerW = Reading.CpuPower(watts,SensorSource.PawnIo);
         }
     }
 

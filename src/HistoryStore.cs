@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace FanClock
 {
@@ -206,9 +207,14 @@ namespace FanClock
 
         private IEnumerable<long> Chunks(char kind, long from, long to)
         {
+            // A day can span 289 buckets. One directory query avoids a chain of
+            // synchronous metadata lookups, including for empty time ranges.
+            HashSet<string> files = to-from >= 8*Chunk ? new HashSet<string>(
+                Directory.EnumerateFiles(root,"fc1-" + kind + "-*.bin"),StringComparer.OrdinalIgnoreCase) : null;
             for (long origin = Bucket(from); origin < to; origin += Chunk)
             {
-                if (File.Exists(FileFor(kind, origin))) yield return origin;
+                string path = FileFor(kind,origin);
+                if (files == null ? File.Exists(path) : files.Contains(path)) yield return origin;
             }
         }
 
@@ -335,11 +341,11 @@ namespace FanClock
         }
 
         // One parser for recovery and playback. A short final record is never a frame.
-        private static FrameBlock ReadBlock(BinaryReader r, long origin, byte[] scratch)
+        private static FrameBlock ReadBlock(BinaryReader r, long origin, byte[] scratch, long length)
         {
             try
             {
-                if (r.BaseStream.Length - r.BaseStream.Position < 66) return null;
+                if (length - r.BaseStream.Position < 66) return null;
                 var b = new FrameBlock { Origin = origin, Start = r.ReadInt64(), End = r.ReadInt64() };
                 if (b.Start < origin || b.End > origin + Chunk || b.Start >= b.End) return null;
                 b.Segment = new Guid(r.ReadBytes(16));
@@ -362,10 +368,11 @@ namespace FanClock
 
         private static IEnumerable<FrameBlock> ReadBlocks(string path, long origin, long from, long to, byte[] readBuffer)
         {
-            using (var r = new BinaryReader(File.OpenRead(path)))
+            using (var r = new BinaryReader(new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,Capacity*4)))
             {
                 FrameBlock b;
-                while ((b = ReadBlock(r, origin, readBuffer)) != null)
+                long length = r.BaseStream.Length;
+                while ((b = ReadBlock(r, origin, readBuffer, length)) != null)
                     if (b.Clip(from, to)) yield return b;
             }
         }
@@ -377,7 +384,8 @@ namespace FanClock
             using (var r = new BinaryReader(file, System.Text.Encoding.UTF8, true))
             {
                 FrameBlock b;
-                while ((b = ReadBlock(r, origin, scratch)) != null)
+                long length = file.Length;
+                while ((b = ReadBlock(r, origin, scratch, length)) != null)
                 {
                     long previous = b.Start - 1;
                     foreach (uint offset in b.Offsets)
@@ -420,9 +428,27 @@ namespace FanClock
                 effectiveStart = Utc(from);
                 effectiveEnd = Utc(Math.Max(from, to));
                 var result = new List<FrameBlock>();
-                var readBuffer = new byte[Capacity * 4];
                 if (from < to)
-                    foreach (long origin in Chunks('f', from, to)) result.AddRange(ReadBlocks(FileFor('f', origin), origin, from, to, readBuffer));
+                {
+                    long[] chunks = Chunks('f',from,to).ToArray();
+                    if (chunks.Length < 8)
+                    {
+                        foreach (long origin in chunks) result.AddRange(ReadBlocks(FileFor('f',origin),origin,from,to,buffer));
+                    }
+                    else
+                    {
+                        // Overlap file-open latency on long replays. Keep the snapshot lock
+                        // throughout and concatenate in UTC order, never in completion order.
+                        var parts = new FrameBlock[chunks.Length][];
+                        Parallel.For(0,chunks.Length,new ParallelOptions { MaxDegreeOfParallelism = 4, TaskScheduler = TaskScheduler.Default },
+                            () => new byte[Capacity*4], (i,state,scratch) => {
+                                long origin = chunks[i];
+                                parts[i] = ReadBlocks(FileFor('f',origin),origin,from,to,scratch).ToArray();
+                                return scratch;
+                            }, scratch => { });
+                        foreach (var part in parts) result.AddRange(part);
+                    }
+                }
                 long tailEnd = Math.Max(confirmed, lastFrame + 1);
                 if (current != null && from < to && tailEnd > current.Start && from < tailEnd && to > current.Start)
                 {

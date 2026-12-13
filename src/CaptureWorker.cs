@@ -103,6 +103,7 @@ namespace FanClock
             Exception failure = null;
             try
             {
+                using (Telemetry)
                 using (frames)
                 using (history = new HistoryStore(directory))
                 {

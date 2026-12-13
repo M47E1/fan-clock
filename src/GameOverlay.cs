@@ -10,7 +10,7 @@ namespace FanClock
 {
     public sealed class GameOverlay : NativeWindow, IDisposable
     {
-        internal static readonly Color[] Ink = { Color.White, Color.FromArgb(159,232,112), Color.FromArgb(124,212,253) };
+        internal static readonly Color[] Ink = { Color.FromArgb(236,203,142), Color.FromArgb(200,250,142), Color.FromArgb(154,209,232) };
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
@@ -54,9 +54,22 @@ namespace FanClock
             BackendName = layered ? "UpdateLayeredWindow" : "DirectComposition";
         }
 
+        // Keep three independently coloured runs; both backends share the two baselines.
+        internal static Point RunOrigin(int i, Size box)
+        {
+            return new Point(i == 2 ? box.Width / 2 + 3 : 3, i == 0 ? 3 : box.Height / 2);
+        }
+
+        internal static string[] Runs(string[] lines)
+        {
+            return new[] { lines[0],
+                string.Join(" ",lines[1].Split(new[] { ' ' },StringSplitOptions.RemoveEmptyEntries)),
+                string.Join(" ",lines[2].Split(new[] { ' ' },StringSplitOptions.RemoveEmptyEntries)) };
+        }
+
         internal static Rectangle Position(Rectangle client, int font, OverlayCorner corner)
         {
-            int w = 11 * font + 8, h = 3 * (int)Math.Ceiling(font * 1.38) + 6;
+            int w = 16 * font + 8, h = 2 * (int)Math.Ceiling(font * 1.38) + 6;
             if (client.Width < w || client.Height < h) return Rectangle.Empty;
             int margin = Math.Max(0, Math.Min(font, Math.Min(client.Width - w, client.Height - h) / 2));
             bool right = corner == OverlayCorner.TopRight || corner == OverlayCorner.BottomRight;
@@ -84,6 +97,7 @@ namespace FanClock
                 if (Handle == IntPtr.Zero) { LastError = null; Create(layered, smoke); }
                 if (box.Size != last.Size || key != content)
                 {
+                    lines = Runs(lines);
                     if (composition != null) composition.Draw(box.Size, font, lines);
                     else Layered(box, font, lines);
                     content = key;
@@ -155,7 +169,7 @@ namespace FanClock
                     using (var path = new GraphicsPath())
                     using (var brush = new SolidBrush(Ink[i]))
                     {
-                        var at = new Point(3, 3 + i * (box.Height - 6) / 3);
+                        var at = RunOrigin(i,box.Size);
                         path.AddString(lines[i].Replace("休眠", "—"), family, (int)FontStyle.Bold, font, at, format);
                         g.DrawPath(outline, path);
                         g.FillPath(brush, path);

@@ -12,6 +12,15 @@ using PointPx = System.Drawing.Point;
 
 namespace FanClock
 {
+    internal static class CompactCardLayout
+    {
+        internal const int Width = 196, Height = 224;
+        internal static System.Drawing.Size Pixels(double scale)
+        {
+            return new System.Drawing.Size((int)Math.Round(Width*scale),(int)Math.Round(Height*scale));
+        }
+    }
+
     internal sealed class CompactWindow : Window
     {
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Bounds r);
@@ -22,16 +31,16 @@ namespace FanClock
         private struct Bounds { internal int L, T, R, B; }
 
         private readonly Settings settings;
-        private readonly TextBlock[,] cells = new TextBlock[3,3];
-        private readonly string[] last = new string[3];
-        private readonly Border fpsRow = new Border { BorderBrush = UiTheme.Paint("#1B2D30"),
-            BorderThickness = new Thickness(0,0,0,1), Visibility = Visibility.Collapsed };
+        private readonly LiveMeter dial = new LiveMeter(UiTheme.Green,true);
+        private readonly TextBlock value = MainWindow.Text("",27,UiTheme.Ink,true), unit = MainWindow.Text("",13,UiTheme.Green,true),
+            secondary = MainWindow.Text("",10.5,UiTheme.Dim,true);
+        private readonly TextBlock[] cells = new TextBlock[6];
+        private readonly Button profile;
         private Point? down;
-        private bool game;
         private RectPx placed;
         internal bool Dragging { get; private set; }
         internal RectPx Box { get; private set; }
-        internal event Action Moved, OpenMain;
+        internal event Action Moved, OpenMain, NextProfile;
 
         internal CompactWindow(Settings preferences, bool smoke = false)
         {
@@ -45,41 +54,63 @@ namespace FanClock
             Topmost = !smoke;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = Top = -10000;
-            Width = CompactLayout.Width;
-            Height = CompactLayout.Height(false);
-            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Width = 130 };
-            for (int i = 0; i < 3; i++)
+            Width = CompactCardLayout.Width;
+            Height = CompactCardLayout.Height;
+            var stack = new DockPanel();
+            profile = MainWindow.Btn("",delegate { if (NextProfile != null) NextProfile(); });
+            profile.Foreground = UiTheme.Green;
+            profile.Background = UiTheme.Active;
+            profile.HorizontalAlignment = HorizontalAlignment.Left;
+            profile.MinHeight = 26;
+            profile.Padding = new Thickness(9,2,9,2);
+            var header = MainWindow.Pair(profile,UiTheme.Arrows(true,Expand));
+            header.Margin = new Thickness(2,0,0,0);
+            DockPanel.SetDock(header,Dock.Top);
+            stack.Children.Add(header);
+            var twin = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            for (int j = 0; j < 2; j++)
             {
-                var row = new Grid { Height = 19 };
-                for (int j = 0; j < (i == 0 ? 2 : 3); j++)
+                var group = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                for (int i = 0; i < 3; i++)
                 {
-                    var cell = new TextBlock { FontSize = i == 0 ? 12 : 13, Foreground = UiTheme.Ink, FontWeight = FontWeights.SemiBold };
-                    cells[i,j] = cell;
-                    if (j == 0 && i != 0)
-                    {
-                        cell.Text = i == 1 ? "CPU" : "GPU";
-                        cell.Foreground = i == 1 ? UiTheme.Green : UiTheme.Blue;
-                    }
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(i == 0 ? (j == 0 ? 55 : 75) : (j == 1 ? 50 : 40)) });
-                    var fit = new Viewbox { Child = cell, StretchDirection = StretchDirection.DownOnly,
-                        HorizontalAlignment = j == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right };
-                    Grid.SetColumn(fit,j);
-                    row.Children.Add(fit);
+                    var label = cells[3*j+i] = MainWindow.Text("",i == 1 ? 16 : 10.5,i == 1 ? UiTheme.Forest : UiTheme.Moss,i != 2);
+                    label.TextWrapping = TextWrapping.NoWrap;
+                    group.Children.Add(new Viewbox { Child = label, StretchDirection = StretchDirection.DownOnly });
                 }
-                if (i == 0) { fpsRow.Child = row; stack.Children.Add(fpsRow); }
-                else stack.Children.Add(row);
+                twin.Children.Add(new Border { BorderBrush = UiTheme.Paint("#ADC8AD"), BorderThickness = new Thickness(j,0,0,0),
+                    Padding = new Thickness(4,0,4,0), Child = group });
             }
-            Content = new Border { Background = UiTheme.Well, BorderBrush = UiTheme.Paint("#243B3F"),
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = stack };
+            var footer = new Border { Background = UiTheme.Sage, CornerRadius = new CornerRadius(12),
+                Height = 63, Padding = new Thickness(0,5,0,5), Child = twin };
+            DockPanel.SetDock(footer,Dock.Bottom);
+            stack.Children.Add(footer);
+            var center = new Grid();
+            center.Children.Add(dial);
+            var number = new StackPanel { Orientation = Orientation.Horizontal };
+            value.FontWeight = FontWeights.Bold;
+            unit.Margin = new Thickness(3,8,0,0);
+            number.Children.Add(value);
+            number.Children.Add(unit);
+            center.Children.Add(new Viewbox { Child = number, Width = 73, Margin = new Thickness(0,8,0,0),
+                StretchDirection = StretchDirection.DownOnly });
+            // Below the last tick pair, inside the open arc even with five-digit RPM.
+            secondary.TextWrapping = TextWrapping.NoWrap;
+            center.Children.Add(new Viewbox { Child = secondary, Width = 56, Height = 14,
+                StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0,0,0,7) });
+            stack.Children.Add(center);
+            Content = new Border { Background = UiTheme.Paint("#101A1C"), BorderBrush = UiTheme.Paint("#263C40"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = new Thickness(8,7,8,8), Child = stack };
             UiTheme.TypographyFor((Border)Content);
             Resources.MergedDictionaries.Add(UiTheme.Skins);
             ToolTipService.SetShowDuration(this, 30000);
             MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
-                if (e.ClickCount == 2) { down = null; if (OpenMain != null) OpenMain(); }
+                if (e.ClickCount == 2) { down = null; Expand(); }
                 else down = e.GetPosition(this);
             };
             MouseLeftButtonUp += delegate { down = null; };
             MouseMove += Drag;
+            StateChanged += delegate { if (WindowState == WindowState.Minimized) dial.Stop(); };
         }
 
         private void Drag(object sender, MouseEventArgs e)
@@ -104,29 +135,45 @@ namespace FanClock
             return GetDpiForMonitor(MonitorFromPoint(monitor.Bounds.Location, 2), 0, out x, out y) == 0 ? x / 96.0 : 1;
         }
 
-        internal void Data(string[] lines, string detail)
+        private void Expand() { if (OpenMain != null) OpenMain(); }
+
+        internal void Data(HardwareSnapshot s, Profiles profiles, string detail, bool busy = false)
         {
-            if (game != (lines[0].Length > 0)) Box = RectPx.Empty;
-            game = lines[0].Length > 0;
-            fpsRow.Visibility = game ? Visibility.Visible : Visibility.Collapsed;
-            Height = CompactLayout.Height(game);
-            for (int i = 0; i < 3; i++)
+            int index = profiles.SelectorIndex;
+            var p = profiles.DisplayProfile;
+            profile.Content = "●  " + Profiles.Names[index] + "  ▾";
+            profile.Foreground = profiles.RunningUnsaved ? UiTheme.Gold : UiTheme.Green;
+            profile.IsEnabled = !busy;
+            profile.ToolTip = profiles.Enabled ? "切换到下一档 · 应用已保存值" : "只读 · 查看下一档";
+            if (profiles.RunningUnsaved) profile.ToolTip = Profiles.Names[profiles.RunningProfileIndex] + " 运行值未保存 · " + profile.ToolTip;
+            bool power = s.CpuPowerW.Value.HasValue;
+            value.Text = power ? Readout.Value(s.CpuPowerW.Value,"0.0","") : Readout.Value(s.CpuTempC.Value,"0","");
+            unit.Text = power ? "W" : s.CpuTempC.Value.HasValue ? "°C" : "";
+            string rpm = Readout.Value(s.CpuFanRpm.Value,"0","转");
+            secondary.Text = power ? Readout.Value(s.CpuTempC.Value,"0","°") + " · " + rpm : rpm;
+            double max = p.UseCustomPower ? p.Pl2 : profiles.Caps.MaxWatts;
+            double ratio = power ? s.CpuPowerW.Value.Value/max : ((s.CpuTempC.Value ?? 30)-30)/65;
+            dial.Set(ratio,power && p.UseCustomPower ? p.Pl1/max : 2,WindowState != WindowState.Minimized);
+            cells[0].Text = profiles.RunningUnsaved ? Profiles.Names[profiles.RunningProfileIndex][0] + " 运行功耗墙" : "CPU 功耗墙";
+            cells[1].Text = p.Wall;
+            cells[2].Text = Readout.Cpu(s,true);
+            if (s.GpuState == GpuState.Active)
             {
-                if (lines[i] == last[i]) continue;
-                last[i] = lines[i];
-                if (i == 0)
-                {
-                    if (!game) continue;
-                    int split = lines[i].IndexOf("  ",StringComparison.Ordinal);
-                    cells[i,0].Text = lines[i].Substring(0,split);
-                    cells[i,1].Text = lines[i].Substring(split+2);
-                }
-                else
-                {
-                    var fields = lines[i].Split(new[] { ' ' },StringSplitOptions.RemoveEmptyEntries);
-                    cells[i,1].Text = fields[1];
-                    cells[i,2].Text = fields.Length > 2 ? fields[2] : "";
-                }
+                cells[3].Text = "GPU 活跃";
+                cells[4].Text = Readout.Value(s.GpuPowerW.Value,"0.0"," W");
+                cells[5].Text = Readout.Value(s.GpuTempC.Value,"0","°") + " · " + Readout.Value(s.GpuFanRpm.Value,"0","转");
+            }
+            else if (s.OnAc == false)
+            {
+                cells[3].Text = "电池续航";
+                cells[4].Text = Readout.Value(s.BatteryPercent,"0","%");
+                cells[5].Text = Readout.Drain(s,true);
+            }
+            else
+            {
+                cells[3].Text = "GPU 独显";
+                cells[4].Text = s.GpuState == GpuState.SleepingD3 ? "已休眠省电" : "—";
+                cells[5].Text = s.GpuFanRpm.Value.HasValue ? Readout.Value(s.GpuFanRpm.Value,"0","转") : "不唤醒独显";
             }
             if ((string)ToolTip != detail) ToolTip = detail;
         }
@@ -138,7 +185,7 @@ namespace FanClock
             var monitor = a == null ? Screen.PrimaryScreen :
                 Screen.AllScreens.FirstOrDefault(s => s.DeviceName == a.MonitorId) ??
                 Screen.FromRectangle(new RectPx(a.Left, a.Top, a.Width, a.Height));
-            Box = CompactLayout.Place(a, monitor.WorkingArea, CompactLayout.Pixels(game, Scale(monitor)));
+            Box = CompactLayout.Place(a, monitor.WorkingArea, CompactCardLayout.Pixels(Scale(monitor)));
             placed = RectPx.Empty;
         }
 
@@ -155,10 +202,12 @@ namespace FanClock
         internal void MeasureHidden()
         {
             var root = (FrameworkElement)Content;
+            VisualTreeHelper.SetRootDpi(root,new DpiScale(1,1));
             root.Measure(new Size(Width, Height));
             root.Arrange(new Rect(0, 0, Width, Height));
-            if (root.ActualWidth != Width || root.ActualHeight != Height || cells[1,0].ActualWidth <= 0)
-                throw new InvalidOperationException("Compact layout failed");
+            if (root.ActualWidth != Width || root.ActualHeight != Height || cells[1].ActualWidth <= 0 || dial.ActualHeight < 110)
+                throw new InvalidOperationException("Compact layout: " + root.RenderSize + ", dial " + dial.RenderSize +
+                    ", footer " + cells[1].RenderSize);
         }
     }
 }

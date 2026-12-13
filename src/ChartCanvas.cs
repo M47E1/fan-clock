@@ -15,6 +15,7 @@ namespace FanClock
             Band = UiTheme.Paint("#1EC8FA8E"), Expired = UiTheme.Paint("#80627573");
         private static readonly Typeface Face = new Typeface("Segoe UI, Microsoft YaHei UI");
         private static readonly string[] Titles = { "温度  °C", "转速  RPM", "功耗  W", "帧率  FPS" };
+        private static readonly int[] Order = { 2,0,1,3 };
         private const double Left = 131, Top = 28;
         private ChartFrame data;
         private bool forceFps, dragging;
@@ -100,7 +101,7 @@ namespace FanClock
         private void Track(DrawingContext dc, int track)
         {
             double y = Top + track * TrackHeight, upper = y + 8, lower = y + TrackHeight - 11;
-            int first = track * 2, count = track == 3 ? 1 : 2;
+            int first = Order[track] * 2, count = track == 3 ? 1 : 2;
             double min = double.MaxValue, max = double.MinValue;
             bool empty = true;
             for (int i = first; i < first + count; i++)
@@ -111,12 +112,13 @@ namespace FanClock
                     max = Math.Max(max, col.Max);
                 }
             if (empty) { min = 0; max = 1; }
-            double unit = track == 1 ? 500 : max - min > 100 ? 25 : 5;
+            double unit = Order[track] == 1 ? 500 : max - min > 100 ? 25 : 5;
             max = Math.Ceiling((max + unit*.25) / unit) * unit;
             min = Math.Floor((min - unit*.25) / unit) * unit;
-            if (min < 0 && track != 0) min = 0;
-            Label(dc, Titles[track], 2, y + TrackHeight/2 - 31, UiTheme.Ink, 13);
-            var grid = new Pen(UiTheme.GridInk, 1) { DashStyle = DashStyles.Dash };
+            if (min < 0 && Order[track] != 0) min = 0;
+            Label(dc, Titles[Order[track]], 2, y + TrackHeight/2 - 31, UiTheme.Ink, 13);
+            dc.DrawRoundedRectangle(UiTheme.Well,new Pen(UiTheme.Rim,1),new Rect(Left-4,upper-4,PlotWidth+8,lower-upper+8),9,9);
+            var grid = new Pen(UiTheme.Rim, 1) { DashStyle = DashStyles.Dash };
             for (int i = 0; i <= 2; i++)
             {
                 double row = Math.Round(upper + (lower - upper) * i / 2) + .5;
@@ -217,8 +219,8 @@ namespace FanClock
                 for (int i = 0; i < 3; i++)
                 {
                     double y = Top + (i+.5) * TrackHeight - 9;
-                    Label(dc, "CPU   " + Value(s,i*2), 2, y, Green, 12);
-                    Label(dc, "GPU   " + Value(s,i*2+1), 2, y+17, Blue, 12);
+                    Label(dc, "CPU   " + Value(s,Order[i]*2), 2, y, Green, 12);
+                    Label(dc, "GPU   " + Value(s,Order[i]*2+1), 2, y+17, Blue, 12);
                 }
                 if (Tracks == 4) Label(dc, data.FpsAt(t == data.Axis.End ? t.AddTicks(-1) : t), 2, Top + 3.5 * TrackHeight - 7, Gold, 13);
             }

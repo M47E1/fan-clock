@@ -1,4 +1,4 @@
-# 参与 FanClock v1.0
+# 参与 FanClock v2.0
 
 使用 Windows 10/11 x64、.NET Framework 4.8 和系统自带的 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`。无需 SDK、NuGet 或额外驱动。源文件用 UTF-8，保持系统编译器可用的 C# 语法，优先采用小模块和系统程序集。
 
@@ -8,13 +8,14 @@
 powershell -ExecutionPolicy Bypass -File .\Build.ps1 -Verify -Package
 .\bin\FanClock.exe --probe | Out-String
 .\bin\FanClock.exe --smoke-ui | Out-String
+.\bin\FanClock.exe --render-previews bin\previews | Out-String
 git diff --check
 ```
 
 - VerifyM1：采样、异常值、D3、回放、过期、500 万帧压力与精确统计。
 - VerifyM2：并发、睡眠、手动锁定、小窗、托盘设置与覆盖避让。
 - VerifyM3：图表、选区、清理与发布归档（需 -Package）。
-- VerifyControl：C01–C06，四档、曲线数学、撤销、模拟 ACPI 事务、只读探测与隐藏渲染。
+- VerifyControl：C01–C14，四档与草稿、运行快照与保存失败重试、曲线数学、撤销、模拟 ACPI 事务、只读探测、RAPL 数学与模块身份、Authenticode 拒绝未签名文件、隐藏渲染、小窗与 HUD 分离。
 - VerifyReview：R01–R21。R12 现检查无事件文件，原导出任务及 R22 随功能退役。
 
 ## 合并前检查

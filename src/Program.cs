@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyM2")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("VerifyM3")]
@@ -54,8 +55,8 @@ namespace FanClock
             {
                 if (args.Length == 1 && args[0] == "--probe") return Probe();
                 if (args.Length == 1 && args[0] == "--smoke-ui") return Smoke();
-                if (args.Length == 2 && args[0] == "--render-previews") return Preview.Export(args[1]);
-                Console.WriteLine("FanClock v1.0 | Usage: FanClock.exe [--probe | --smoke-ui | --render-previews <dir>]");
+                if (args.Length == 2 && (args[0] == "--render-previews" || args[0] == "--preview")) return Preview.Export(args[1]);
+                Console.WriteLine("FanClock v2.0 | Usage: FanClock.exe [--probe | --smoke-ui | --preview <dir> | --render-previews <dir>]");
                 return 2;
             }
             catch (Exception e) { Console.WriteLine(e); return 1; }
@@ -87,13 +88,13 @@ namespace FanClock
             var widget = new CompactWindow(prefs, true);
             try
             {
-                widget.Data(CompactLayout.Lines(sample, fps, false), "");
+                widget.Data(sample,profiles,"");
                 widget.MeasureHidden();
-                widget.Data(lines, "");
+                widget.Data(Preview.Sample(),profiles,"");
                 widget.MeasureHidden();
             }
             finally { widget.Close(); }
-            Console.WriteLine("Tray: 4.7 | Compact: 152x40 / 152x60 DIP (hidden)");
+            Console.WriteLine("Tray: 4.7 | Compact: 196x224 DIP | HUD: 2 rows (hidden)");
             var area = new System.Drawing.Rectangle(-10000, -10000, 800, 600);
             using (var overlay = new GameOverlay())
             {
@@ -109,15 +110,27 @@ namespace FanClock
                     throw new InvalidOperationException(fallback.LastError);
                 Console.WriteLine("Fallback: " + fallback.BackendName + " (hidden)");
             }
-            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "FanClock v1.0 x64 | smoke OK | cold-start: {0:F1} ms",
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "FanClock v2.0 x64 | smoke OK | cold-start: {0:F1} ms",
                 (DateTime.UtcNow - launched).TotalMilliseconds));
-            return 0;
+            return ReadOnlyCheck();
+        }
+
+        private static int ReadOnlyCheck()
+        {
+            Console.WriteLine("DEVS attempts=" + AsusControl.WriteAttempts);
+            return !ApplicationMode && AsusControl.WriteAttempts == 0 ? 0 : 1;
         }
 
         internal static int Probe()
         {
             var timer = Stopwatch.StartNew();
-            var sensors = new HardwareTelemetry();
+            using (var sensors = new HardwareTelemetry())
+                return Report(sensors,timer);
+        }
+        private static int Report(HardwareTelemetry sensors, Stopwatch timer)
+        {
+            sensors.Read(DateTime.UtcNow,FrameMetrics.NowTicks() / TimeSpan.TicksPerMillisecond);
+            Thread.Sleep(200); // establish a real load and energy interval
             var s = sensors.Read(DateTime.UtcNow, FrameMetrics.NowTicks() / TimeSpan.TicksPerMillisecond);
             timer.Stop();
             DateTime ready = DateTime.UtcNow;
@@ -125,7 +138,7 @@ namespace FanClock
             using (var self = Process.GetCurrentProcess()) launched = self.StartTime.ToUniversalTime();
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "FanClock v1.0 x64 | read-only | startup to sample: {0:F1} ms (sampling: {1:F1} ms)",
+                "FanClock v2.0 x64 | read-only | startup to second sample: {0:F1} ms (sampling: {1:F1} ms)",
                 (ready - launched).TotalMilliseconds, timer.Elapsed.TotalMilliseconds));
             Console.WriteLine("ATKACPI: " + sensors.AsusStatus);
             var caps = AsusControl.Probe();
@@ -134,14 +147,16 @@ namespace FanClock
             Console.WriteLine("CPU: {0} C | {1} W | {2} RPM", s.CpuTempC, s.CpuPowerW, s.CpuFanRpm);
             Console.WriteLine("GPU: {0} C | {1} W | {2} RPM", s.GpuTempC, s.GpuPowerW, s.GpuFanRpm);
             Console.WriteLine("Tray: " + s.TrayReadout());
-            Console.WriteLine("PawnIO: " + HardwareTelemetry.ProbePawnIO());
+            Console.WriteLine("CPU MHz: {0} | Load: {1}", Readout.Value(s.CpuMHz,"0",""),Readout.Value(s.CpuLoad,"0.0","%"));
+            Console.WriteLine("Battery: " + Readout.Supply(s) + " | Rate: " + Readout.Value(s.BatteryW,"+0.0;-0.0;0.0"," W"));
+            Console.WriteLine("PawnIO: " + sensors.Rapl.Driver + " | IntelMSR.bin: " + sensors.Rapl.Module);
             Console.WriteLine("LibreHardwareMonitorLib.dll: " + LibreCpu.Probe());
             Console.WriteLine("PresentMonService: " + PresentMonBridge.ServiceStatus());
             Console.WriteLine("PresentMonSharedService: " + PresentMonBridge.ServiceStatus("PresentMonSharedService"));
             Console.WriteLine("PresentMonAPI2Loader.dll: " + (PresentMonBridge.LoaderPath ?? "not found"));
             Console.WriteLine("PresentMonAPI2.dll: " + (PresentMonBridge.ApiPath ?? "not found"));
             Console.WriteLine("Performance Log Users (S-1-5-32-559): " + LogUsers());
-            return 0;
+            return ReadOnlyCheck();
         }
     }
 }

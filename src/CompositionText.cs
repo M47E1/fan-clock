@@ -144,7 +144,8 @@ namespace FanClock
                         for (int x = -radius; x <= radius; x += Math.Max(1, radius))
                         for (int y = -radius; y <= radius; y += Math.Max(1, radius))
                         {
-                            var box = new Box { L = origin.X + 3 + x, T = origin.Y + 3 + row * (dimensions.Height - 6) / 3 + y,
+                            Point at = GameOverlay.RunOrigin(row,dimensions);
+                            var box = new Box { L = origin.X + at.X + x, T = origin.Y + at.Y + y,
                                 R = origin.X + dimensions.Width, B = origin.Y + dimensions.Height };
                             draw(dc, lines[row], lines[row].Length, format, ref box, brush, 0, 0);
                         }
