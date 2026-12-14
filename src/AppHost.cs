@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -47,7 +48,7 @@ namespace FanClock
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         }
 
-        internal static int Run(bool startup)
+        internal static int Run(bool startup, EventWaitHandle wake)
         {
             ConfigureRendering();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -59,7 +60,15 @@ namespace FanClock
                 host.worker.Start();
                 if (startup && host.settings.StartupEnabled && host.main.ProfilesEnabled)
                     app.Dispatcher.BeginInvoke(new Action(() => host.main.SwitchProfile(host.settings.StartupDefaultIndex)));
-                return app.Run();
+                var registration = ThreadPool.RegisterWaitForSingleObject(wake, delegate {
+                    if (!app.Dispatcher.HasShutdownStarted) app.Dispatcher.BeginInvoke(new Action(host.Main));
+                }, null, Timeout.Infinite, false);
+                try { return app.Run(); }
+                finally
+                {
+                    using (var drained = new ManualResetEvent(false))
+                        if (registration.Unregister(drained)) drained.WaitOne();
+                }
             }
         }
 

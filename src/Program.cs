@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -33,18 +34,89 @@ namespace FanClock
         [DllImport("kernel32.dll")] private static extern IntPtr GetStdHandle(int id);
         [DllImport("kernel32.dll")] private static extern uint GetFileType(IntPtr handle);
 
+        private const string WakeName = @"Local\FanClockWakeMain";
+        private const EventWaitHandleRights WakeRights = EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize;
+
+        [DllImport("advapi32.dll")]
+        private static extern bool SetKernelObjectSecurity(Microsoft.Win32.SafeHandles.SafeWaitHandle handle,
+            int information, byte[] descriptor);
+
+        internal static EventWaitHandle CreateWake(string name)
+        {
+            var acl = new EventWaitHandleSecurity();
+            using (var identity = WindowsIdentity.GetCurrent())
+                acl.AddAccessRule(new EventWaitHandleAccessRule(identity.User, WakeRights, AccessControlType.Allow));
+
+            // A high-integrity owner must also allow medium-integrity writes to this event only.
+            // Framework's managed ACL drops mandatory label ACEs, so apply the raw label separately.
+            var label = new RawSecurityDescriptor("S:(ML;;NW;;;ME)");
+            var bytes = new byte[label.BinaryLength];
+            label.GetBinaryForm(bytes, 0);
+            bool created;
+            EventWaitHandle wake;
+            try { wake = new EventWaitHandle(false, EventResetMode.AutoReset, name, out created, acl); }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (WaitHandleCannotBeOpenedException) { return null; }
+            if (created && SetKernelObjectSecurity(wake.SafeWaitHandle, 0x10, bytes)) return wake;
+            wake.Dispose();
+            return null;
+        }
+
+        internal static void SignalWake(string name, bool startup, Action grantActivation)
+        {
+            if (startup) return;
+            // A simultaneous launch can see the mutex before the event has been initialized.
+            for (int i = 0; i < 20; i++)
+            {
+                try
+                {
+                    EventWaitHandle wake;
+                    if (EventWaitHandle.TryOpenExisting(name, EventWaitHandleRights.Modify, out wake))
+                    {
+                        using (wake)
+                        {
+                            // Failure to transfer focus must not suppress restoration.
+                            try { grantActivation(); }
+                            catch (InvalidOperationException) { }
+                            catch (System.ComponentModel.Win32Exception) { }
+                            wake.Set();
+                        }
+                        return;
+                    }
+                }
+                catch (UnauthorizedAccessException) { }
+                Thread.Sleep(25);
+            }
+        }
+
+        private static Mutex ClaimInstance()
+        {
+            bool created;
+            try
+            {
+                var mutex = new Mutex(false, @"Local\FanClockSingleInstance", out created);
+                if (created) return mutex;
+                mutex.Dispose();
+            }
+            catch (UnauthorizedAccessException) { } // A standard launch may not open the elevated mutex.
+            return null;
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
             bool startup = args.Length == 1 && args[0] == "--startup";
             if (args.Length == 0 || startup)
             {
-                bool created;
-                using (var mutex = new Mutex(false, @"Local\FanClockSingleInstance", out created))
+                using (var instance = ClaimInstance())
                 {
-                    if (!created) return 0;
-                    ApplicationMode = true;
-                    return AppHost.Run(startup);
+                    if (instance == null) { SignalWake(WakeName, startup, ForegroundTracker.GrantActivation); return 0; }
+                    using (var wake = CreateWake(WakeName))
+                    {
+                        if (wake == null) return 1;
+                        ApplicationMode = true;
+                        return AppHost.Run(startup, wake);
+                    }
                 }
             }
             // Never overwrite an inherited pipe/file handle by attaching to the parent console.

@@ -18,6 +18,20 @@ namespace FanClock
             Sage = Paint("#D4E7CE"), Forest = Paint("#112B22"), Moss = Paint("#3E5D50"), GridInk = Paint("#1A2B2E");
         internal static readonly FontFamily Font = new FontFamily("Segoe UI, Microsoft YaHei UI");
 
+        internal static readonly ImageSource AppIcon = LoadIcon();
+
+        private static ImageSource LoadIcon()
+        {
+            using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(typeof(Program).Assembly.Location))
+            {
+                if (icon == null) return null;
+                var image = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                    icon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                image.Freeze();
+                return image;
+            }
+        }
+
         internal static SolidColorBrush Paint(string hex)
         {
             var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));

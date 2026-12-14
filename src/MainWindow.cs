@@ -46,6 +46,7 @@ namespace FanClock
             save = persist;
             worker = capture;
             overlay = renderer;
+            Icon = UiTheme.AppIcon;
             Title = "风扇时钟 FanClock v2.0";
             Background = Base;
             root.Background = Base;

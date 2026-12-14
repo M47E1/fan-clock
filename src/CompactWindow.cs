@@ -45,6 +45,7 @@ namespace FanClock
         internal CompactWindow(Settings preferences, bool smoke = false)
         {
             settings = preferences;
+            Icon = UiTheme.AppIcon;
             Title = "FanClock";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;

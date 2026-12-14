@@ -26,7 +26,7 @@ try {
         "/lib:$(Split-Path $csc)\WPF",'/r:System.dll,System.Core.dll,System.ServiceProcess.dll,System.Management.dll',
         '/r:System.Drawing.dll,System.Windows.Forms.dll,WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll',
         '/r:System.Xaml.dll,System.Runtime.Serialization.dll,System.Xml.dll'
-    & $csc @flags /target:winexe /win32manifest:src\app.manifest /out:bin\FanClock.exe src\*.cs
+    & $csc @flags /target:winexe /win32manifest:src\app.manifest /win32icon:src\fanclock.ico /out:bin\FanClock.exe src\*.cs
     if ($LASTEXITCODE) { throw 'FanClock compilation failed' }
     $size = (Get-Item bin\FanClock.exe).Length
     "FanClock.exe: $size bytes (x64)"
@@ -37,10 +37,10 @@ try {
         $docs = @('LICENSE','THIRD-PARTY-NOTICES.md','README.md')
         Write-Archive portable (@('bin\FanClock.exe') + $docs)
         # Include uncommitted sources, not arbitrary workspace contents or local telemetry.
-        $source = $docs + @('CONTRIBUTING.md','Build.ps1','AGENTS.md','.gitignore','src\app.manifest')
+        $source = $docs + @('CHANGELOG.md','CONTRIBUTING.md','Build.ps1','AGENTS.md','.gitignore','src\app.manifest','src\fanclock.ico')
         $source += Get-ChildItem src,tests,docs -File -Recurse | ForEach-Object {
             $relative = $_.FullName.Substring($PSScriptRoot.Length + 1)
-            if ($relative -match '^src\\[\w]+\.cs$|^tests\\Verify(M\d+|Review|Control)\.cs$|^docs\\(archive\\v[\d.]+\\)?(PRD-FanClock\.md|FanClock\.pdf|figures\\[\w-]+\.png)$') {
+            if ($relative -match '^src\\[\w]+\.cs$|^tests\\Verify(M\d+|Review|Control)\.cs$|^docs\\screenshots\\[\w-]+\.png$|^docs\\(archive\\v[\d.]+\\)?(PRD-FanClock\.md|FanClock\.pdf|figures\\[\w-]+\.png)$') {
                 $relative
             }
         }

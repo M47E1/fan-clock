@@ -202,6 +202,14 @@ namespace FanClock
                 (overlay.BackendName ?? "等待前台游戏") + (overlay.LastError == null ? "" : " · " + overlay.LastError));
         }
 
+        // A plain snapshot avoids generating anonymous equality/formatting code in the portable EXE.
+        private sealed class ComponentReport
+        {
+            internal readonly string Lhm = LibreCpu.Probe(), Service = PresentMonBridge.ServiceStatus(),
+                Shared = PresentMonBridge.ServiceStatus("PresentMonSharedService"),
+                Loader = PresentMonBridge.LoaderPath, Api = PresentMonBridge.ApiPath, Users = Program.LogUsers();
+        }
+
         private async void RefreshDiagnostics()
         {
             DeviceStatus();
@@ -209,11 +217,7 @@ namespace FanClock
             probing = true;
             try
             {
-                var report = await Task.Run(() => new {
-                    Lhm = LibreCpu.Probe(),
-                    Service = PresentMonBridge.ServiceStatus(), Shared = PresentMonBridge.ServiceStatus("PresentMonSharedService"),
-                    Loader = PresentMonBridge.LoaderPath, Api = PresentMonBridge.ApiPath, Users = Program.LogUsers()
-                });
+                var report = await Task.Run(() => new ComponentReport());
                 if (closed) return;
                 Diagnostic(3,report.Lhm.StartsWith("metadata") ? "已检测到" : report.Lhm == "absent" ? "未找到" : "不可用",report.Lhm);
                 bool running = report.Service == "Running" || report.Shared == "Running";

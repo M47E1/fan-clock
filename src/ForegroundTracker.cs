@@ -143,14 +143,35 @@ namespace FanClock
                 GetWindowThreadProcessId(hwnd, out pid) != 0 && pid > 0 && pid != self;
         }
 
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int pid);
+
+        // Forward the shortcut's activation privilege only to a matching local executable.
+        internal static void GrantActivation()
+        {
+            using (var self = Process.GetCurrentProcess())
+            foreach (var other in Process.GetProcessesByName(self.ProcessName))
+            using (other)
+            {
+                if (other.Id == self.Id || other.SessionId != self.SessionId) continue;
+                using (var h = OpenProcess(0x1000, false, other.Id))
+                    if (string.Equals(ImagePath(h), typeof(Program).Assembly.Location, StringComparison.OrdinalIgnoreCase))
+                        AllowSetForegroundWindow(other.Id);
+            }
+        }
+
+        private static string ImagePath(SafeProcessHandle handle)
+        {
+            int size = 1024;
+            var path = new StringBuilder(size);
+            return !handle.IsInvalid && QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+        }
+
         private static GameSession Identify(int pid, SafeProcessHandle handle)
         {
             long start, exit, kernel, user;
-            int size = 1024;
-            var path = new StringBuilder(size);
-            if (handle.IsInvalid || !GetProcessTimes(handle, out start, out exit, out kernel, out user) ||
-                !QueryFullProcessImageName(handle, 0, path, ref size)) return null;
-            return new GameSession(Path.GetFileName(path.ToString()), pid, DateTime.FromFileTimeUtc(start));
+            string path = ImagePath(handle);
+            if (path == null || !GetProcessTimes(handle, out start, out exit, out kernel, out user)) return null;
+            return new GameSession(Path.GetFileName(path), pid, DateTime.FromFileTimeUtc(start));
         }
 
         private static GameSession Identify(int pid)

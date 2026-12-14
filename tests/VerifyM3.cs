@@ -2,6 +2,9 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
 using FanClock;
 
 internal static class VerifyM3
@@ -131,6 +134,82 @@ internal static class VerifyM3
             Check(!reopened.Select(Start,end).Any() && reopened.Hardware(Start,end).Single().CpuTempC.Value == 49, "no resurrection");
     }
 
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+    private static extern bool GetKernelObjectSecurity(Microsoft.Win32.SafeHandles.SafeWaitHandle handle,
+        int information, byte[] descriptor, int size, out int needed);
+
+    private static void WakeSignal()
+    {
+        // Never touch a running desktop instance, its foreground rights or its hardware.
+        string name = @"Local\FanClockTest-" + Guid.NewGuid().ToString("N");
+        int grants = 0;
+        Action grant = () => grants++;
+        using (var wake = Program.CreateWake(name))
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            Check(wake != null, "create isolated wake event");
+            var rules = wake.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier));
+            var rule = (EventWaitHandleAccessRule)rules[0];
+            Check(rules.Count == 1 && rule.IdentityReference.Equals(identity.User) &&
+                rule.AccessControlType == AccessControlType.Allow &&
+                rule.EventWaitHandleRights == (EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify),
+                "current user only, no full control");
+            var descriptor = new byte[256];
+            int needed;
+            Check(GetKernelObjectSecurity(wake.SafeWaitHandle, 0x10, descriptor, descriptor.Length, out needed),
+                "read mandatory integrity label");
+            var label = new RawSecurityDescriptor(descriptor, 0).SystemAcl;
+            Check(label != null && label.Count == 1 && (int)label[0].AceType == 17, "mandatory label ACE");
+            var ace = new byte[label[0].BinaryLength];
+            label[0].GetBinaryForm(ace, 0);
+            Check(BitConverter.ToInt32(ace, 4) == 1 && new SecurityIdentifier(ace, 8).Value == "S-1-16-8192",
+                "medium integrity, no write up");
+            using (var duplicate = Program.CreateWake(name))
+                Check(duplicate == null, "never subscribe to a pre-existing event");
+            Program.SignalWake(name, true, grant);
+            Check(!wake.WaitOne(0) && grants == 0, "duplicate --startup stays silent");
+            Program.SignalWake(name, false, grant);
+            Check(wake.WaitOne(0) && !wake.WaitOne(0) && grants == 1, "manual launch wakes once");
+            Program.SignalWake(name, false, () => { throw new InvalidOperationException(); });
+            Check(wake.WaitOne(0), "restore even if foreground transfer failed");
+        }
+        EventWaitHandle leftover;
+        Check(!EventWaitHandle.TryOpenExisting(name, out leftover), "no leaked wake handles");
+    }
+
+    private static void WindowIcons()
+    {
+        var settings = new Settings();
+        var main = Preview.Hidden(settings, Preview.MockProfiles(settings));
+        var compact = new CompactWindow(settings, true);
+        try
+        {
+            Check(main.Icon != null && main.Icon.IsFrozen && main.Icon.Width > 0 &&
+                ReferenceEquals(main.Icon, compact.Icon), "shared window icon survives native icon disposal");
+        }
+        finally { compact.Close(); main.Close(); }
+    }
+
+    private static void SourceAssets(ZipArchive zip)
+    {
+        var names = new[] { "CHANGELOG.md", "src/fanclock.ico", "docs/screenshots/icon.png",
+            "docs/screenshots/compact.png", "docs/screenshots/monitor.png", "docs/screenshots/control.png",
+            "docs/screenshots/settings.png" };
+        foreach (string name in names)
+        {
+            var entry = zip.Entries.Single(e => e.FullName == name);
+            using (var stream = entry.Open())
+            using (var copy = new MemoryStream())
+            {
+                stream.CopyTo(copy);
+                Check(copy.Length > 0 && copy.ToArray().SequenceEqual(File.ReadAllBytes(Path.Combine(Bin, "..", name))),
+                    "source bytes: " + name);
+            }
+        }
+        Check(zip.Entries.Where(e => e.FullName.StartsWith("docs/screenshots/")).All(e => names.Contains(e.FullName)),
+            "only reviewed screenshots");
+    }
+
     private static void Packages()
     {
         var exe = new FileInfo(Path.Combine(Bin,"FanClock.exe"));
@@ -149,13 +228,15 @@ internal static class VerifyM3
         }
         using (var zip = ZipFile.OpenRead(Path.Combine(Bin,"release","FanClock-source.zip")))
         {
+            SourceAssets(zip);
             foreach (var name in new[] { "LICENSE","AGENTS.md","Build.ps1","README.md","CONTRIBUTING.md","THIRD-PARTY-NOTICES.md",
                 "src/PawnIoRapl.cs","src/SystemTelemetry.cs","src/Cockpit.cs","src/Meters.cs",
                 "src/app.manifest","src/ChartCanvas.cs","src/MainWindow.cs","src/PresentStream.cs",
                 "tests/VerifyM3.cs","tests/VerifyControl.cs","src/AsusControl.cs","tests/VerifyReview.cs","docs/PRD-FanClock.md" })
                 Check(zip.GetEntry(name) != null, "missing " + name);
             Check(zip.Entries.All(e => !e.FullName.StartsWith("bin/") && !e.FullName.StartsWith(".git/") &&
-                !e.FullName.Contains("..") && !new[] { ".exe", ".dll", ".bin", ".csv", ".tmp", ".zip" }.Contains(Path.GetExtension(e.Name))), "clean source");
+                !e.FullName.Contains("..") && !new[] { ".exe", ".dll", ".bin", ".csv", ".tmp", ".zip", ".sys", ".bak", ".log", ".json" }
+                .Contains(Path.GetExtension(e.Name), StringComparer.OrdinalIgnoreCase)), "clean source");
             Check(zip.GetEntry("src/CsvExporter.cs") == null, "no legacy exporter");
         }
     }
@@ -211,7 +292,7 @@ internal static class VerifyM3
         Directory.CreateDirectory(root);
         try
         {
-            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,ClearHistory,LiveFields,OrderedChunks })
+            foreach (Action test in new Action[] { Peaks24h,Gaps,DragAndEvent,Playback6h,ClearHistory,LiveFields,OrderedChunks,WakeSignal,WindowIcons })
             {
                 test();
                 Console.WriteLine("PASS " + test.Method.Name);
